@@ -104,6 +104,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { MIRROR_FILES, mirrorState, packageTestsDir, contentHash } from "./mirror-set.mjs";
 
 // jiti + pi packages are resolved by absolute path from the pinned pi install:
 // the test dir has no node_modules, and the suite must exercise the exact
@@ -616,6 +617,976 @@ const sections = {
     }
     assert(out.includes("5/5"), "holder battery 5/5: " + out.slice(-80));
     ok("holder battery 5/5 (parse, legit handoff, log, aliased drop, in-place cap)");
+  },
+
+  "bg battery (subprocess)": async () => {
+    // background-jobs.ts functional battery (real child processes, jobs.json, poller).
+    // Promoted from "run it by hand when touching that extension" to a standing gate
+    // (pentest 2026-11-29): the update_filter ReDoS screen and the jobs.json record
+    // contract are security-relevant, and an unguarded battery is an unguarded surface.
+    // Cost 5.4s measured - cheap next to the pidcheck phase.
+    const { execFileSync } = await import("node:child_process");
+    const tool = path.join(import.meta.dirname, "bg-battery.mjs");
+    let out = "";
+    try {
+      out = execFileSync(process.execPath, [tool], { encoding: "utf8", stdio: ["pipe","pipe","inherit"], timeout: 120000 });
+    } catch (e) {
+      assert(false, "bg battery failed: " + String(e.stdout ?? "").slice(-300));
+    }
+    assert(/passed, 0 failed/.test(out), "bg battery all-pass: " + out.trim().split(String.fromCharCode(10)).pop());
+    ok("bg battery: jobs lifecycle, filter delivery, explosive-filter refusal");
+  },
+
+  "pidcheck: no leaked fixture processes": async () => {
+    const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    // SETTLE: how long to wait for a just-orphaned child to appear in the table. The
+    // parent's exit is already awaited, so enumeration sees it immediately; 1500ms was
+    // folklore and this section was spending ~10s of pure sleeping (cycle 20 measured
+    // 79.3s of a 100s suite here). 600ms is the whole cost now.
+    const SETTLE = 600;
+    // Phase-level timing (cycle 36). The section is the slowest thing in the repo by two
+    // orders of magnitude, and "which phase costs what" was guesswork: 58 sweeps is not
+    // 58 equal costs (CIM costs ~4x wmic, the race phase runs three at once). Marks are
+    // recorded unconditionally and printed only under PIDCHECK_TIMING=1, so this is free
+    // observability rather than a benchmark harness.
+    const marks = [];
+    const t0 = performance.now();
+    const mark = (name) => marks.push([name, performance.now() - t0]);
+    // Suite plants must NOT classify as fixtures themselves (cycle 37). The old pattern
+    // embedded the fixture path inside the helper's inline code, so the HELPER's own
+    // command line contained "fake.js" and matched tier 3 - and a run killed mid-phase left
+    // an in-use orphan pair (helper + fake) that phase 0 cannot reap, poisoning every later
+    // run. Passing the path as argv keeps the helper a plain non-fixture process: inline
+    // code is inspected for markers, and a data argument is not evidence (cycle 33).
+    const DETACHED_SPAWN =
+      `const{spawn}=require('child_process');const c=spawn(process.execPath,[process.argv[1]],{detached:true,stdio:'ignore'});c.unref();`;
+    const spawnDetachedFixture = (target) => spawn(process.execPath, ["-e", DETACHED_SPAWN, target],
+      { stdio: "ignore" });
+    // Poll for a condition instead of sleeping a fixed time (cycle 51). Under load - a
+    // --reverse run has other phases' processes competing - node startup for a fixture
+    // holder can exceed any settle constant, and the phase then fails on its own setup
+    // ("needs a fixture with a live parent"). Waiting for the CONDITION is the durable fix;
+    // the settle stays only as the poll's first attempt.
+    const waitFor = async (predicate, { timeoutMs = 15000, intervalMs = 150 } = {}) => {
+      const deadline = Date.now() + timeoutMs;
+      for (;;) {
+        const value = await predicate();
+        if (value) return value;
+        if (Date.now() > deadline) return null;
+        await new Promise((r) => setTimeout(r, intervalMs));
+      }
+    };
+
+    const flushMarks = () => {
+      if (process.env.PIDCHECK_TIMING !== "1") return;
+      let prev = 0;
+      for (const [name, at] of marks) {
+        console.log(`    ${(at - prev).toFixed(0).padStart(6)} ms  ${name}`);
+        prev = at;
+      }
+    };
+    // Blueprint for the 21:22 incident: five orphaned fake.js children sat alive
+    // for cycles because Windows hard-kill (TerminateProcess) runs NO exit hooks,
+    // so parent-driven cleanup silently never fired. Disk fixtures get swept;
+    // processes had no analog until this check. Runs AFTER the holder battery in
+    // suite order, so it also guards against the battery regressing its deadman.
+    const { execFileSync } = await import("node:child_process");
+    const script = path.join(import.meta.dirname, "pidcheck.mjs");
+    // spawnSync, not execFileSync: execFileSync THROWS on a non-zero exit and only
+    // exposes the other stream on the error object, so a successful run's stderr was
+    // invisible (found when the enumeration-budget probe read -1). Both streams and
+    // the exit code are needed here, on every path.
+    const { spawnSync } = await import("node:child_process");
+    const run = (args, env) => {
+      const r = spawnSync(process.execPath, [script, ...args], {
+        encoding: "utf8", timeout: 60000, env: { ...process.env, ...(env ?? {}) },
+      });
+      return { code: r.status ?? 1, out: String(r.stdout ?? ""), err: String(r.stderr ?? "") };
+    };
+
+    // 0) SELF-CLEAN first (cycle 14 flake): a previously FAILED run can leave a planted
+    mark("0");
+    //    leak behind (e.g. the regressed --json path that printed a report and killed
+    //    nothing), which then poisons THIS run's first assertion - one observed 98/1
+    //    that healed on the next run. The section must be idempotent, so it clears its
+    //    own residue before asserting. The assertion below is about "after a reap the
+    //    table is clean", which is the property that matters.
+    run(["--reap", "--yes", "--quiet"]);
+    fs.rmSync(path.join(import.meta.dirname, "fake.js"), { force: true });
+
+    // 1) clean table at rest
+    mark("1");
+    const clean = run(["--quiet"]);
+    assert(clean.code === 0 && clean.out.includes("PASS"),
+      "pidcheck PASS expected on a quiet table: " + clean.out.slice(-160));
+
+    // 2) DETECT a planted leak: a detached fixture whose parent dies immediately.
+    mark("2");
+    //    This is the incident shape, reproduced deliberately (the test provokes the
+    //    exact leak it guards instead of only observing an already-healthy table).
+    const fixture = path.join(import.meta.dirname, "fake.js");
+    fs.writeFileSync(fixture, "setTimeout(()=>{},60000);\n");
+    const { spawn } = await import("node:child_process");
+    // detached+unref is NOT enough - the fixture's ppid is still the live suite
+    // process. The leak needs a parent that EXITS (exactly the battery/crash shape),
+    // so a throwaway intermediary spawns it and dies.
+    const helper = spawnDetachedFixture(fixture);
+    await new Promise((r) => helper.on("exit", r));
+    await new Promise((r) => setTimeout(r, SETTLE));
+
+    const detected = run([]);
+    assert(detected.code === 1 && /ORPHAN pid=\d+/.test(detected.out),
+      "pidcheck must flag the planted leak (exit 1 + ORPHAN pid): " + detected.out.slice(-160));
+
+    // 3) dry run refuses to act
+    mark("3");
+    const dry = run(["--reap"]);
+    assert(dry.code === 1 && dry.out.includes("DRY RUN"), "--reap without --yes is a dry run");
+
+    // 4) reap clears it and the table verifies clean afterwards (never trust the kill)
+    mark("4");
+    const reaped = run(["--reap", "--yes"]);
+    assert(reaped.code === 0 && reaped.out.includes("REAPED") && reaped.out.includes("PASS"),
+      "reap must clear + re-verify: " + reaped.out.slice(-200));
+    fs.rmSync(fixture, { force: true });
+
+    const after = run(["--quiet"]);
+    assert(after.code === 0, "table clean after reap: " + after.out.slice(-120));
+
+    // 5) IN-USE GUARD (cycle 3): an orphan that hosts a live service must never be
+    mark("5");
+    //    reaped. Staging the 2026-11-21 finding literally: the actor0 MCP daemon and
+    //    the DeepSeek supervisor had dead parents but live children, so "orphan"
+    //    did not mean "disposable". The supervisor fixture keeps a NON-fixture child
+    //    alive, so it can never become a zombie and the guard is what must hold.
+    const superFile = path.join(import.meta.dirname, "fake-super.js");
+    // Deadman discipline (cycle 6): every fixture here must self-exit even if this
+    // test throws or the suite is hard-killed - Windows TerminateProcess runs no exit
+    // hooks, which is the 21:22 incident. Timers are a TRADE-OFF (cycle 51): too short and
+    // the phase fails on its own setup under load (a busy --reverse run exceeded a 25s
+    // deadman and the "still alive" assertion fired on a self-exited fixture), too long and
+    // a hard-killed run leaves debris longer. Both are now comfortably longer than the
+    // phase can take (child 60s, parent 120s) because leftovers are caught by the teardown
+    // gates and by phase 0, so the timer only has to outlive the phase - not double as
+    // cleanup.
+    fs.writeFileSync(superFile, `
+      const { spawn } = require("node:child_process");
+      const child = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)"], { stdio: "ignore" });
+      console.log(child.pid);
+      setTimeout(() => { try { child.kill(); } catch {} process.exit(0); }, 120000);
+    `);
+    const spawner = spawn(process.execPath, ["-e",
+      `const{spawn}=require('child_process');const c=spawn(process.execPath,[${JSON.stringify(superFile)}],{detached:true,stdio:'ignore'});c.unref();`,
+    ], { stdio: "ignore" });
+    await new Promise((r) => spawner.on("exit", r));
+    await new Promise((r) => setTimeout(r, SETTLE));
+
+    let inUse = null;
+    try {
+      const json = JSON.parse(run(["--json"]).out);
+      inUse = json.orphans.find((o) => /fake-super\.js/.test(o.cmd)) ?? null;
+    } catch (e) {
+      assert(false, "pidcheck --json must parse: " + e.message);
+    }
+    try {
+      assert(inUse, "supervisor fixture must be classified as an orphan");
+      assert(inUse.liveChildren.length > 0 && inUse.reapable === false,
+        "supervisor with live child must be reapable:false, got " + JSON.stringify(inUse));
+
+      // Dry run must not promise a kill it will not perform (cycle 29): with only an
+      // in-use orphan present, --reap --yes kills 0, so "kill the above" was a false
+      // promise (third instance of this family).
+      const dry = run(["--reap"]);
+      assert(dry.code === 1, "dry run with a leak exits 1, got " + dry.code);
+      assert(/nothing here is reapable/.test(dry.out),
+        "dry run must say nothing is reapable: " + dry.out.slice(-200));
+      assert(!/kill the above/.test(dry.out), "dry run must not promise 'kill the above' when it cannot");
+
+      const guarded = run(["--reap", "--yes"]);
+      assert(guarded.code === 0, "reap must skip in-use orphans and still pass: " + guarded.out.slice(-200));
+      // And the success line must not claim a clean table while a fixture still runs.
+      assert(!/table now clean/.test(guarded.out), "reap must not claim 'table now clean' with an in-use orphan left");
+      assert(/nothing reapable remains/.test(guarded.out), "reap must say what is actually true: " + guarded.out.slice(-200));
+      assert(guarded.out.includes(`SKIP pid=${inUse.pid}`), "in-use orphan must be SKIPped by name: " + guarded.out.slice(-200));
+      assert(/left running/.test(guarded.out), "reap must say in-use orphans were left running");
+      assert(isAlive(inUse.pid), "in-use orphan must still be alive after --reap --yes");
+
+      // Fault injection: proves the finally below really cleans up when an assertion
+      // fails mid-phase (an untested cleanup path is the leak pattern of 21:22).
+      if (process.env.GOAL_SUITE_FAULT === "pidcheck-inuse") {
+        assert(false, "injected fault (GOAL_SUITE_FAULT=pidcheck-inuse)");
+      }
+    } finally {
+      // ALWAYS: a thrown assert above must not leave the supervisor or its sleeper alive.
+      for (const k of [...(inUse?.liveChildren ?? []), ...(inUse ? [inUse.pid] : [])]) {
+        try { process.kill(k); } catch {}
+      }
+      fs.rmSync(superFile, { force: true });
+    }
+    await new Promise((r) => setTimeout(r, 800));
+    assert(run(["--quiet"]).code === 0, "table clean after cleaning the supervisor fixture");
+
+    // 6) INLINE-CODE FIXTURES (cycle 5): holder-battery spawns its fakes as
+    mark("6");
+    //    `node -e "<source>"`, so a path-based detector cannot see that leak shape at
+    //    all - the exact shape of the 21:22 incident. The fixture is spawned with a
+    //    harness marker in its inline source, then must be detected AND reaped.
+    const inlineSrc = "process.title='fake.js';setTimeout(()=>{},60000);";
+    const inlineSpawner = spawn(process.execPath, ["-e",
+      `const{spawn}=require('child_process');const c=spawn(process.execPath,['-e',${JSON.stringify(inlineSrc)}],{detached:true,stdio:'ignore'});c.unref();`,
+    ], { stdio: "ignore" });
+    await new Promise((r) => inlineSpawner.on("exit", r));
+    await new Promise((r) => setTimeout(r, SETTLE));
+
+    const inlineDetected = run([]);
+    assert(inlineDetected.code === 1 && /ORPHAN pid=\d+/.test(inlineDetected.out),
+      "inline-code fixture must be detected: " + inlineDetected.out.slice(-200));
+    const inlineReaped = run(["--reap", "--yes"]);
+    assert(inlineReaped.code === 0 && inlineReaped.out.includes("REAPED"),
+      "inline-code fixture must be reapable: " + inlineReaped.out.slice(-200));
+    assert(run(["--quiet"]).code === 0, "table clean after the inline fixture");
+
+    // 7) ENUMERATION BUDGET (cycle 10): a full sweep costs ~1.16s, so the reap path
+    mark("7");
+    //    must read the table ONCE per phase (initial, batched TOCTOU confirm, post-kill
+    //    verify) - not once per orphan, which made a 3-leak reap take 5-6.7s instead of
+    //    ~2.4s. Pinned STRUCTURALLY (confirm_batches=1), not by time or total count.
+    fs.writeFileSync(fixture, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+    let budget = { code: 1, out: "", err: "" };
+    try {
+      for (let i = 0; i < 3; i++) {
+        const p = spawnDetachedFixture(fixture);
+        await new Promise((r) => p.on("exit", r));
+      }
+      await new Promise((r) => setTimeout(r, SETTLE));
+      budget = run(["--reap", "--yes"], { PIDCHECK_TRACE_ENUM: "1" });
+      assert(budget.out.includes("REAPED"), "batched reap must succeed: " + budget.out.slice(-160));
+
+      // STRUCTURAL pin: one confirmation per reap, regardless of leak count. Total
+      // enumerations is NOT a safe assertion - a slow kill legitimately adds an
+      // escalation round, which flaked this test under load (cycle 11).
+      const batches = Number((budget.err.match(/confirm_batches=(\d+)/) ?? [])[1] ?? -1);
+      assert(batches === 1, "reap must confirm ONCE for 3 leaks, got " + batches);
+      // Confirmation must actually RUN over every planned target (cycle 30): the previous
+      // equality assertion used to catch a skipped confirmTargets call by accident (via a
+      // racy missing pid), and subset+all-dead cannot see it. The trace now reports how
+      // many targets were confirmed, so skipping the guard is directly observable.
+      const confirmedN = Number((budget.err.match(/confirmed=(\d+)/) ?? [])[1] ?? -1);
+      assert(confirmedN === 3, "all 3 planned leaks must be re-confirmed, got " + confirmedN);
+    } finally {
+      // The fixture file must not survive a failed assertion (cycle 11 found exactly
+      // that residue on disk): cleanup belongs here, not after the asserts.
+      fs.rmSync(fixture, { force: true });
+    }
+    assert(!fs.existsSync(fixture), "fixture file removed");
+    assert(run(["--quiet"]).code === 0, "table clean after the batched reap");
+
+    ok("pidcheck: zombies only, in-use spared, inline -e fixtures seen (cycles 3-5)");
+    ok("pidcheck: batched TOCTOU confirm - one confirmation for 3 leaks (cycle 10)");
+
+    // 8) CIM FALLBACK (cycle 12): wmic is absent on Win11 24H2 / Server 2025, so the
+    mark("8");
+    //    PowerShell CIM path is what runs there - and on this machine it NEVER runs
+    //    (wmic exists), i.e. an untested fallback that fails exactly when needed.
+    //    PIDCHECK_FORCE_CIM=1 exercises it here: it must see the same table, and the
+    //    row counts must agree (loose, since processes churn between the two runs).
+    const wmicRun = run(["--json"]);
+    const cimRun = run(["--json"], { PIDCHECK_FORCE_CIM: "1" });
+    // Check the exit codes FIRST: a broken fallback makes the tool exit 2 with empty
+    // stdout, and JSON.parse then reports "Unexpected end of JSON input" - a message
+    // that says nothing about a CIM failure (cycle 12 made exactly that mistake).
+    assert(cimRun.code === 0,
+      "CIM fallback must enumerate (exit " + cimRun.code + "): " + (cimRun.err || cimRun.out).slice(-200));
+    assert(wmicRun.code === 0, "wmic enumeration must work: " + wmicRun.err.slice(-160));
+    const viaWmic = JSON.parse(wmicRun.out);
+    const viaCim = JSON.parse(cimRun.out);
+    assert(viaCim.scanned > 100, "CIM fallback must enumerate a real table, got " + viaCim.scanned);
+    assert(Math.abs(viaCim.scanned - viaWmic.scanned) < 80,
+      "CIM/wmic row counts disagree: " + viaWmic.scanned + " vs " + viaCim.scanned);
+    assert(run(["--quiet"], { PIDCHECK_FORCE_CIM: "1" }).code === 0, "forced-CIM sweep must PASS");
+
+    // 9) CLI CONTRACT + DOC DRIFT (cycle 13): unknown flags used to be silently
+    mark("9");
+    //    ignored, so `--repa` swept and exited 0 "PASS" - the operator believes a reap
+    //    happened. And a README that drifts from the flags is worse than none, so the
+    //    documented flags are checked against the CLI's own accepted set.
+    const byFlag = (args) => run([...args, "--help"]);
+    const auditOrphansProbe = (doc) => (doc.orphans ?? [])[0] ?? null;
+    const help = run(["--help"]);
+    assert(help.code === 0 && help.out.includes("pidcheck - harness process-fixture"), "--help prints usage");
+    const docFlags = [...new Set(help.out.match(/--[a-z]+/g) ?? [])].sort();
+    assert(docFlags.length >= 5, "usage must document the flags: " + docFlags.join(" "));
+    for (const f of docFlags) {
+      // Validation runs BEFORE --help, so appending it proves acceptance without paying
+      // for a full enumeration (cycle 20: this loop alone cost ~7s).
+      const r = run([f, "--help"]);
+      assert(!/unknown flag/.test(r.err), "documented flag rejected by CLI: " + f);
+    }
+    const typo = run(["--repa"]);
+    assert(typo.code === 2 && /unknown flag/.test(typo.err), "unknown flag must exit 2, got " + typo.code);
+    const readme = fs.readFileSync(path.join(import.meta.dirname, "README.pidcheck.md"), "utf8");
+    const readmeFlags = [...new Set(readme.match(/--[a-z]+/g) ?? [])].sort();
+    const missingFromUsage = readmeFlags.filter((f) => !docFlags.includes(f));
+    assert(missingFromUsage.length === 0,
+      "README documents flags the CLI usage does not: " + missingFromUsage.join(" "));
+    assert(readme.includes("Orphaned is not disposable"), "README records the in-use rule");
+
+    // ENV VAR DRIFT (cycle 35): the flag drift check above never looked at env vars, so
+    // PIDCHECK_FORCE_PS was documented in the README and absent from --help with nothing
+    // failing. The rule is "no knob may live in exactly one place", checked in three
+    // directions. Vars are read from BOTH pidcheck.mjs (operator-facing) and this file
+    // (suite-only seams), because PIDCHECK_TIMING is read here and belongs in the README,
+    // not in the tool's --help.
+    const ENV_RE = /PIDCHECK_[A-Z][A-Z0-9_]*/g;
+    const envsIn = (t) => [...new Set(String(t).match(ENV_RE) ?? [])].filter((e) => !e.endsWith("_")).sort();
+    const helpEnvs = envsIn(help.out);
+    const readmeEnvs = envsIn(readme);
+    const toolEnvs = envsIn(fs.readFileSync(path.join(import.meta.dirname, "pidcheck.mjs"), "utf8"));
+    const suiteEnvs = envsIn(fs.readFileSync(path.join(import.meta.dirname, "suite.mjs"), "utf8"));
+    const knownEnvs = [...new Set([...toolEnvs, ...suiteEnvs])].sort();
+
+    assert(helpEnvs.length >= 3, "--help must document the env knobs: " + helpEnvs.join(" "));
+    const toolVarNotInHelp = toolEnvs.filter((e) => !helpEnvs.includes(e));
+    assert(toolVarNotInHelp.length === 0,
+      "pidcheck reads env vars --help does not: " + toolVarNotInHelp.join(" "));
+    const undocumented = knownEnvs.filter((e) => !readmeEnvs.includes(e));
+    assert(undocumented.length === 0,
+      "code reads env vars the README does not document: " + undocumented.join(" "));
+    // RESTRICTED PATH (cycle 47): the enumerators are also resolved by absolute path, so a
+    // minimal PATH - cron, a service account, a container - does not turn a working machine
+    // into "cannot enumerate processes". Before this, the same command exited 2.
+    if (process.platform === "win32") {
+      const bare = run(["--json"]);
+      const minimal = spawnSync(process.execPath,
+        [path.join(import.meta.dirname, "pidcheck.mjs"), "--json"],
+        { encoding: "utf8", timeout: 90000, maxBuffer: 32 << 20, env: { ...process.env, PATH: "/usr/bin" } });
+      assert(minimal.status === 0,
+        "enumeration must work with a minimal PATH, got " + minimal.status + ": " + String(minimal.stderr ?? "").slice(-160));
+      const a = JSON.parse(bare.out).scanned;
+      const b = JSON.parse(minimal.stdout).scanned;
+      assert(Number.isFinite(b) && b > 100, "minimal-PATH sweep must see a real table, got " + b);
+      assert(Math.abs(a - b) < 80, "both PATHs must see the same machine: " + a + " vs " + b);
+    }
+
+    // JSON CONTRACT (cycle 52): dryRun must be present in BOTH reap modes, so a consumer can
+    // tell "nothing to reap" from "reaped nothing". On a clean table these two documents used
+    // to be identical. Checked here (clean table) because the leak case is phase 10's job.
+    const cleanDry = JSON.parse(run(["--reap", "--json"]).out);
+    const cleanReal = JSON.parse(run(["--reap", "--yes", "--json"]).out);
+    assert(cleanDry.dryRun === true, "clean-table dry run must say dryRun:true, got " + JSON.stringify(cleanDry.dryRun));
+    assert(cleanDry.reaped === false, "clean-table dry run must not claim reaped:true");
+    assert(Array.isArray(cleanDry.planned), "clean-table dry run must carry planned[]");
+    assert(cleanReal.dryRun === false, "clean-table real reap must say dryRun:false, got " + JSON.stringify(cleanReal.dryRun));
+    assert(cleanReal.reaped === true && cleanReal.verified === true, "clean-table reap must report reaped+verified");
+    assert(JSON.stringify(cleanDry) !== JSON.stringify(cleanReal),
+      "a dry run and a real reap must never emit identical documents");
+
+    const phantom = readmeEnvs.filter((e) => !knownEnvs.includes(e));
+    assert(phantom.length === 0,
+      "README documents env vars no code reads: " + phantom.join(" "));
+
+    // SELF-POISON LINT (cycle 37): a plant that embeds the fixture path in its inline code
+    // makes the HELPER itself match the fixture rules (its code contains "fake.js"), so a
+    // run killed mid-phase left an in-use orphan pair that no later run could reap - one
+    // failed run then failed every run after it. Helpers must pass the path via argv; this
+    // asserts the source never goes back to embedding it.
+    const suiteSrc = fs.readFileSync(path.join(import.meta.dirname, "suite.mjs"), "utf8");
+    // Needle built from parts: the literal would otherwise match this assertion's own
+    // source line and make the lint fail on itself.
+    const EMBED = "JSON.stringify(" + "fixture)";
+    // The CIM enumerator must emit an EXPLICIT offset (cycle 43). Without it the value is
+    // naive, and naive CIM_DATETIME means the machine's LOCAL time - which the parser honours
+    // correctly, but only by the platform's timezone. Emitting +000 keeps the CIM path exact
+    // everywhere instead of correct-only-by-luck. Asserted on the source because the behaviour
+    // is not distinguishable on a UTC+0 host.
+    const toolSrc = fs.readFileSync(path.join(import.meta.dirname, "pidcheck.mjs"), "utf8");
+    assert(toolSrc.includes("ToString('yyyyMMddHHmmss') + '+000'"),
+      "the CIM enumerator must emit an explicit +000 offset so its UTC value is unambiguous");
+    assert(!suiteSrc.includes(EMBED),
+      "suite plants must pass the fixture path via argv, never embed it in inline code");
+
+    // 10) --json + --reap (cycle 14): --json used to short-circuit into a report even
+    mark("10");
+    //     when --reap was requested, so `--reap --yes --json` printed JSON and killed
+    //     NOTHING - another silent no-op, caught by asking what the tool actually did
+    //     rather than what it printed. A reap must now complete and report its verdict.
+    const plantOne = async () => {
+      fs.writeFileSync(fixture, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+      const p = spawnDetachedFixture(fixture);
+      await new Promise((r) => p.on("exit", r));
+      await new Promise((r) => setTimeout(r, SETTLE));
+    };
+    let firstPid = null;
+    try {
+      await plantOne();
+      const dryJson = run(["--reap", "--json"]);
+      const dryDoc = JSON.parse(dryJson.out);
+      assert(dryJson.code === 1 && dryDoc.dryRun === true && dryDoc.reaped === false,
+        "dry-run JSON must say dryRun/reaped=false: " + dryJson.out.slice(0, 160));
+      assert(Array.isArray(dryDoc.planned) && dryDoc.planned.length === 1, "dry-run JSON must list the plan");
+      firstPid = dryDoc.planned[0];
+      assert(isAlive(firstPid), "dry run must not kill");
+
+      const reapJson = run(["--reap", "--yes", "--json"]);
+      const reapDoc = JSON.parse(reapJson.out);
+      assert(reapJson.code === 0 && reapDoc.reaped === true && reapDoc.verified === true,
+        "reap JSON must report reaped+verified: " + reapJson.out.slice(0, 200));
+      assert(reapDoc.killed.includes(firstPid), "reap JSON must name the killed pid: " + JSON.stringify(reapDoc.killed));
+      assert(!isAlive(firstPid), "the process must ACTUALLY be dead (the old bug: JSON report, no kill)");
+    } finally {
+      fs.rmSync(fixture, { force: true });
+      if (firstPid && isAlive(firstPid)) { try { process.kill(firstPid); } catch {} }
+    }
+    assert(run(["--quiet"]).code === 0, "table clean after the JSON reap");
+
+    // 11) MODE MATRIX (cycle 15): fixing silent flag-drops pair by pair kept missing
+    mark("11");
+    //     pairs (--reap+--json, then --audit+--reap --yes, then a bare --yes). Every
+    //     contradiction must now be an ERROR, so no flag can be silently narrowed away.
+    //     Table-driven on purpose: adding a mode means adding a row here, not finding
+    //     another forgotten combination in production.
+    const mustReject = [
+      [["--audit", "--reap"], "--audit and --reap"],
+      [["--audit", "--reap", "--yes"], "--audit and --reap"],
+      [["--yes"], "--yes only applies to --reap"],
+    ];
+    for (const [args, why] of mustReject) {
+      const r = run(args);
+      assert(r.code === 2, "must exit 2: " + args.join(" "));
+      assert(r.err.includes(why), "error must name the conflict for " + args.join(" ") + ": " + r.err.slice(0, 120));
+    }
+    const mustAccept = [
+      [["--quiet"], 0],
+      [["--json"], 0],
+      [["--audit"], 0],
+      [["--audit", "--quiet"], 0],
+      [["--audit", "--json"], 0],
+      [["--reap"], 1], // dry run: no leaks at rest, so 0 or 1 depending on the table
+    ];
+    for (const [args] of mustAccept) {
+      // --help after the combination: accepted flags are validated first, so this proves
+      // the combination is legal without a full sweep each (cycle 20).
+      const r = run([...args, "--help"]);
+      assert(!/unknown flag|separate modes|only applies/.test(r.err),
+        "valid combination rejected: " + args.join(" ") + " -> " + r.err.slice(0, 120));
+    }
+    const quietAudit = run(["--audit", "--quiet"]);
+    assert(!/pid=\d+/.test(quietAudit.out), "--audit --quiet must suppress the listing");
+    assert(/audit:/.test(quietAudit.out), "--audit --quiet keeps the summary line");
+
+    // 12) ENV CONTRACT (cycle 16, tightened 20): the VOCABULARY is pinned in the pure
+    mark("12");
+    //     battery (parseBool, 21 cases); here we pin only the WIRING - one spelling that
+    //     must be off, one that must be on, one that must be refused. Spawning a sweep
+    //     per spelling cost ~1.1s each and proved nothing the battery does not.
+    const off = run(["--quiet"], { PIDCHECK_TRACE_ENUM: "off" });
+    assert(off.code === 0 && !/enumerations=/.test(off.err), "TRACE=off must be OFF: " + off.err.slice(0, 80));
+    const on = run(["--quiet"], { PIDCHECK_TRACE_ENUM: "yes" });
+    assert(on.code === 0 && /enumerations=\d+/.test(on.err), "TRACE=yes must be ON");
+    const bad = run(["--quiet"], { PIDCHECK_TRACE_ENUM: "bogus" });
+    assert(bad.code === 2 && /not a boolean/.test(bad.err), "TRACE=bogus must be an error");
+    const cimOn = run(["--json"], { PIDCHECK_FORCE_CIM: "true" });
+    assert(cimOn.code === 0 && JSON.parse(cimOn.out).scanned > 100, "FORCE_CIM=true must actually force CIM");
+    const cimBad = run(["--quiet"], { PIDCHECK_FORCE_CIM: "bogus" });
+    assert(cimBad.code === 2 && /not a boolean/.test(cimBad.err), "FORCE_CIM=bogus must be an error");
+
+    // 14) SELF-VISIBILITY (cycle 18): the floor under every other guard. An empty or
+    mark("14");
+    //     partial enumeration used to print "0 fixtures, PASS, exit 0" - a confident
+    //     verdict about a world the tool could not see. It must refuse to answer.
+    const empty = run(["--quiet"], { PIDCHECK_TEST_EMPTY_TABLE: "1" });
+    assert(empty.code === 2, "empty enumeration must exit 2, got " + empty.code);
+    assert(/refusing to report/.test(empty.err), "refusal must be explicit: " + empty.err.slice(0, 120));
+    assert(empty.out.trim() === "", "a refusal must print nothing to stdout (no false PASS): " + empty.out.slice(0, 80));
+    const emptyJson = run(["--json"], { PIDCHECK_TEST_EMPTY_TABLE: "1" });
+    assert(emptyJson.code === 2 && emptyJson.out.trim() === "", "refusal must hold in --json mode too");
+    assert(run(["--quiet"]).code === 0, "normal enumeration still accepted");
+
+    // 17) ENUMERATION DEADLINE (cycle 21): external enumerators had no timeout, so a
+    mark("17");
+    //     hung wmic/powershell/ps blocked the sweep forever - a hung gate reads as a
+    //     slow test and nobody investigates. The seam swaps in a never-returning
+    //     command so the deadline is verifiable on a healthy machine.
+    const hang = run(["--quiet"], { PIDCHECK_TEST_HANG_ENUM: "1", PIDCHECK_TIMEOUT_MS: "700" });
+    assert(hang.code === 2, "a hung enumerator must exit 2, got " + hang.code);
+    assert(/timed out after 700ms/.test(hang.err), "the timeout must be named: " + hang.err.slice(0, 160));
+    assert(hang.out.trim() === "", "a timeout must print nothing to stdout (no verdict)");
+    const badTimeout = run(["--quiet"], { PIDCHECK_TIMEOUT_MS: "abc" });
+    assert(badTimeout.code === 2 && /invalid/.test(badTimeout.err), "invalid timeout must be refused");
+    assert(/between \d+ and \d+/.test(badTimeout.err), "the refusal must state the valid range: " + badTimeout.err.slice(0, 160));
+
+    // 18) CROSS-TOOL PARITY (cycle 23): every parser test so far used synthetic fixtures,
+    mark("18");
+    //     or compared wmic against the CIM fallback - two paths that could be wrong in the
+    //     same way. The false-green shape here is a parser that silently drops rows and
+    //     reports a smaller, cleaner world, so the only real check is the count against a
+    //     tool that shares no code with pidcheck. tasklist is that tool.
+    if (process.platform === "win32") {
+      const { execSync } = await import("node:child_process");
+      const scanned = JSON.parse(run(["--json"]).out).scanned;
+      const tasklistRows = execSync("tasklist /FO CSV /NH", { encoding: "utf8", maxBuffer: 32 << 20 })
+        .trim().split(/\r?\n/).length;
+      // Sequential measurements, so processes starting/stopping in between make a delta
+      // normal, and the churn SCALES with how busy the machine is: a fixed tolerance of 5
+      // flaked with 7 during a --reverse run (where the suite is busier). Tolerance is
+      // therefore proportional: agent churn grows with the table, while a parser losing
+      // rows loses a fraction of it. 2% (min 5) keeps a ~4% loss detectable.
+      const delta = Math.abs(scanned - tasklistRows);
+      const tolerance = Math.max(5, Math.round(tasklistRows * 0.02));
+      assert(scanned > 100, "parity check needs a real table, got " + scanned);
+      assert(delta <= tolerance,
+        `enumeration must see the whole table: pidcheck ${scanned} vs tasklist ${tasklistRows} (tolerance ${tolerance})`);
+
+    // 19) STALE FIXTURE (cycle 25): the leak that is not an orphan. A hung holder keeps
+    mark("19");
+    //     its fake alive with a LIVE parent, so orphan-based verdicts reported PASS and
+    //     audit reported 0 (reproduced by hand before this test existed). Age is the
+    //     property that defines the leak, and PIDCHECK_STALE_MS makes it observable in a
+    //     second instead of fifteen minutes.
+    const staleFile = path.join(import.meta.dirname, "fake.js");
+    let holder = null;
+    let stalePid = null;
+    try {
+      fs.writeFileSync(staleFile, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+      holder = spawn(process.execPath, [staleFile], { stdio: "ignore" });
+      await new Promise((r) => setTimeout(r, 1500));
+
+      // Default budget: a 1.5s-old fixture is healthy, so nothing is said.
+      assert(!/STALE fixture/.test(run(["--quiet"]).out), "a fresh fixture must not be called stale");
+
+      // Tight budget: the same process is now a leak, and it is NOT an orphan.
+      const tight = run(["--quiet"], { PIDCHECK_STALE_MS: "1000" });
+      assert(tight.code === 0, "a stale fixture is reported, not fatal (the reap path cannot clear it)");
+      assert(/STALE fixture pid=\d+/.test(tight.out), "stale fixture must be reported: " + tight.out.slice(0, 200));
+      assert(/parent alive/.test(tight.out), "the report must say the parent is alive (not an orphan)");
+      assert(/staleness budget/.test(tight.out), "the note must explain the budget");
+      // The note must not promise an action the tool will not take (cycle 28). It used to
+      // say "pass --reap --yes if they are yours", which is false for a fixture with a
+      // live parent - reap ignores non-orphans, so the STALE line survived the reap.
+      assert(!/pass --reap/.test(tight.out), "the stale note must not promise --reap: " + tight.out.slice(0, 200));
+      assert(/never reaped/.test(tight.out), "the note must say a live-parented fixture is never reaped");
+      assert(/by hand/.test(tight.out), "the note must name the action that does work");
+      stalePid = Number((tight.out.match(/STALE fixture pid=(\d+)/) ?? [])[1] ?? 0) || null;
+      assert(stalePid === holder.pid, "the reported stale pid must be the live-parented fixture");
+
+      // JSON contract carries the same fact, including age.
+      const doc = JSON.parse(run(["--json"], { PIDCHECK_STALE_MS: "1000" }).out);
+      const entry = (doc.stale ?? []).find((f) => f.pid === holder.pid);
+      assert(entry, "JSON must carry the stale fixture: " + JSON.stringify((doc.stale ?? []).map((f) => f.pid)));
+      assert(entry.ageMs >= 1000 && entry.parentAlive === true, "stale entry must carry age and parent state");
+
+      // A stale fixture is never reaped by the sweep: it may be a deliberate long run.
+      const reapStale = run(["--reap", "--yes"], { PIDCHECK_STALE_MS: "1000" });
+      assert(isAlive(holder.pid), "a stale fixture must NOT be killed by --reap (report only)");
+      assert(reapStale.code === 0, "report-only staleness leaves the exit code alone");
+
+      // MIXED STALE SET (cycle 38): the note used to branch on "any live parent" and then
+      // claim fixtures are never reaped - but a stale ORPHAN is reapable, so the note hid an
+      // action the next command performs. All three cases are named, with counts.
+      const subDir = path.join(import.meta.dirname, "sub");
+      fs.mkdirSync(subDir, { recursive: true });
+      const subFile = path.join(subDir, "fake.js");
+      fs.writeFileSync(subFile, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+      let subHolder = null;
+      let mixedOrphan = null;
+      try {
+        // A childless stale fixture: the phase-19 holder above already supplies the
+        // live-parented one, so this detached spawn completes the mixed set.
+        const orphanSpawn = spawnDetachedFixture(subFile);
+        await new Promise((r) => orphanSpawn.on("exit", r));
+        await new Promise((r) => setTimeout(r, SETTLE));
+        mixedOrphan = JSON.parse(run(["--json"], { PIDCHECK_STALE_MS: "1000" }).out)
+          .stale?.find((f) => f.parentAlive === false)?.pid ?? null;
+        subHolder = spawn(process.execPath, ["-e",
+          `const{spawn}=require('child_process');const c=spawn(process.execPath,[process.argv[1]],{stdio:'ignore'});setTimeout(()=>{},60000);`,
+          subFile,
+        ], { stdio: "ignore" });
+        await new Promise((r) => setTimeout(r, SETTLE));
+
+        const mixed = run(["--reap"], { PIDCHECK_STALE_MS: "1000" });
+        const note = mixed.out.split(String.fromCharCode(10)).find((l) => /^NOTE: \d+ fixture/.test(l)) ?? "";
+        assert(note, "mixed stale set must produce a staleness note: " + mixed.out.slice(-200));
+        assert(/can be cleared with --reap --yes/.test(note),
+          "the note must admit the childless one is reapable: " + note);
+        assert(/live parent and are never reaped/.test(note),
+          "the note must still say the live-parented one is not: " + note);
+        assert(!/ - all have a live parent/.test(note), "the blanket 'never reaped' claim must not appear: " + note);
+      } finally {
+        if (mixedOrphan) { try { process.kill(mixedOrphan); } catch {} }
+        try { subHolder?.kill(); } catch {}
+        fs.rmSync(subDir, { recursive: true, force: true });
+      }
+
+      // Invalid budget is refused with the range, like every other knob.
+      const badStale = run(["--quiet"], { PIDCHECK_STALE_MS: "abc" });
+      assert(badStale.code === 2 && /invalid/.test(badStale.err), "invalid staleness budget must be refused");
+    } finally {
+      try { holder?.kill(); } catch {}
+      fs.rmSync(staleFile, { force: true });
+    }
+    await new Promise((r) => setTimeout(r, 500));
+    assert(run(["--quiet"]).code === 0, "table clean after the staleness phase");
+
+    // 20) STALENESS ON THE CIM FALLBACK (cycle 26): PowerShell stringifies a DateTime in
+    mark("20");
+    //     the machine's LOCALE ("11/22/2026 13:57:20"), which the CIM_DATETIME parser
+    //     refuses - so on the machines that have no wmic (exactly where this fallback is
+    //     the only path) ages were silently absent and staleness never fired. The CIM
+    //     command now formats UTC explicitly; this phase proves age flows end-to-end
+    //     through it, which is the only way that bug becomes visible here.
+    if (process.platform === "win32") {
+      const cimFile = path.join(import.meta.dirname, "fake.js");
+      let cimHolder = null;
+      try {
+        fs.writeFileSync(cimFile, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+        cimHolder = spawn(process.execPath, [cimFile], { stdio: "ignore" });
+        await new Promise((r) => setTimeout(r, 1500));
+
+        const cimStale = run(["--quiet"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_STALE_MS: "1000" });
+        // Assert on THIS phase's own evidence, not on a global exit code (cycle 54): exit 1
+        // just means some fixture somewhere is an orphan, and a leftover from an earlier
+        // phase's cleanup made this phase fail for a reason it does not own. What this phase
+        // must catch is an ENUMERATION failure (exit 2) and the absence of ages.
+        assert(cimStale.code !== 2, "CIM enumeration must work (exit 2 = cannot enumerate): " + cimStale.err.slice(-160));
+        assert(/STALE fixture pid=\d+/.test(cimStale.out),
+          "staleness must work through the CIM fallback (ages were silently absent): " + cimStale.out.slice(0, 220));
+
+        const cimDoc = JSON.parse(run(["--json"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_STALE_MS: "1000" }).out);
+        const cimEntry = (cimDoc.stale ?? []).find((f) => f.pid === cimHolder.pid);
+        assert(cimEntry, "CIM JSON must carry the stale fixture");
+        // Age must be a real measurement, and a PLAUSIBLE one (cycle 43): a timezone
+        // misread shifts the start time by the UTC offset, which shows up as a negative age
+        // ("alive -2.0h") or an hours-old fixture. This host is UTC+0 so the bug is invisible
+        // here - the bound is what would catch it on a machine that is not.
+        assert(cimEntry.ageMs >= 1000, "CIM age must be a real measurement, got " + cimEntry.ageMs);
+        assert(cimEntry.ageMs < 120000,
+          "CIM age must be plausible (the fixture is seconds old), got " + cimEntry.ageMs + "ms");
+      } finally {
+        try { cimHolder?.kill(); } catch {}
+        fs.rmSync(cimFile, { force: true });
+      }
+      await new Promise((r) => setTimeout(r, 500));
+      assert(run(["--quiet"]).code === 0, "table clean after the CIM staleness phase");
+
+    // 23) AUDIT DISCLOSES STALENESS (cycle 34): the audit lens is ORPHAN-scoped, so a
+    mark("23");
+    //     fixture leaked with a live parent (hung holder) was invisible there while the
+    //     plain report flagged it - a user running only --audit saw "0 orphaned" and
+    //     concluded the machine was clean. Audit now states that blind spot and lists it.
+    const auditFile = path.join(import.meta.dirname, "fake.js");
+    let auditHolder = null;
+    try {
+      fs.writeFileSync(auditFile, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+      auditHolder = spawn(process.execPath, [auditFile], { stdio: "ignore" });
+      await new Promise((r) => setTimeout(r, SETTLE));
+
+      assert(!/NOT orphans/.test(run(["--audit"]).out), "a fresh fixture must not be called stale in audit");
+      const aud = run(["--audit"], { PIDCHECK_STALE_MS: "1000" });
+      assert(aud.code === 0, "audit stays advisory: " + aud.err.slice(-120));
+      assert(/exceed the staleness budget and are NOT orphans/.test(aud.out),
+        "audit must disclose its staleness blind spot: " + aud.out.slice(0, 240));
+      assert(new RegExp("pid=" + auditHolder.pid + " ppid=").test(aud.out), "audit must list the stale pid");
+
+      const audDoc = JSON.parse(run(["--audit", "--json"], { PIDCHECK_STALE_MS: "1000" }).out);
+      const entry = (audDoc.stale ?? []).find((f) => f.pid === auditHolder.pid);
+      assert(entry && entry.ageMs >= 1000 && entry.parentAlive === true,
+        "audit JSON must carry the stale entry with age: " + JSON.stringify(entry));
+    } finally {
+      try { auditHolder?.kill(); } catch {}
+      fs.rmSync(auditFile, { force: true });
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    assert(run(["--quiet"]).code === 0, "table clean after the audit-disclosure phase");
+    }
+
+    // 21) POSIX ENUMERATOR (cycle 27): the ps branch has never executed on this host, and
+    mark("21");
+    //     dormant platform paths have produced two real defects already (CIM enumerator,
+    //     CIM dates). Two things are testable here regardless of platform: the form CHAIN
+    //     (GNU etimes form, then a form without ages) and an HONEST failure - MSYS/BSD ps
+    //     reject -eo entirely, which must exit 2 with the forms it tried, not a spawn
+    //     crash and not an empty table read as PASS.
+    const forcedPs = run(["--quiet"], { PIDCHECK_FORCE_PS: "1" });
+    if (process.platform === "win32") {
+      assert(forcedPs.code === 2, "a ps without -eo support must exit 2, got " + forcedPs.code);
+      assert(/no usable ps form/.test(forcedPs.err), "the failure must name the problem: " + forcedPs.err.slice(0, 200));
+      assert(/etimes=/.test(forcedPs.err), "the failure must list the forms tried");
+      assert(forcedPs.out.trim() === "", "a failed enumeration must print nothing to stdout");
+
+    // 22) NO OVER-REACH (cycle 30): a process must EXECUTE harness code, not merely mention
+    mark("22");
+    //     the directory. Before this, a user script taking a config path from here was
+    //     classified as a fixture - and if orphaned and childless it would have been
+    //     KILLED by --reap. Staged with a real orphaned user-style process.
+    const userScript = path.join(import.meta.dirname, "leak-probe-user.js");
+    let userPid = null;
+    try {
+      // The user's own script lives OUTSIDE the harness dir and only references it in argv.
+      const userDir = await import("node:os").then((os) => path.join(os.tmpdir(), "pidcheck-user-" + process.pid));
+      fs.mkdirSync(userDir, { recursive: true });
+      const userFile = path.join(userDir, "server.js");
+      fs.writeFileSync(userFile, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+      const spawner = spawn(process.execPath, ["-e",
+        `const{spawn}=require('child_process');const c=spawn(process.execPath,[${JSON.stringify(userFile)},"--config",${JSON.stringify(path.join(import.meta.dirname, "data.json"))}],{detached:true,stdio:"ignore"});c.unref();`,
+      ], { stdio: "ignore" });
+      await new Promise((r) => spawner.on("exit", r));
+      await new Promise((r) => setTimeout(r, SETTLE));
+
+      const doc = JSON.parse(run(["--json"]).out);
+      const asFixture = (doc.fixtures ?? []).find((f) => /server\.js/.test(f.cmd) && /data\.json/.test(f.cmd));
+      assert(!asFixture, "a user script mentioning the harness dir must NOT be a fixture: " + JSON.stringify(asFixture));
+      const outside = (doc.outOfScope ?? []).find((o) => /server\.js/.test(o.cmd));
+      assert(outside, "it must appear in outOfScope instead: " + JSON.stringify((doc.outOfScope ?? []).map((o) => o.pid)));
+      userPid = outside.pid;
+
+      const reapUser = run(["--reap", "--yes"]);
+      assert(reapUser.code === 0, "reap must succeed: " + reapUser.out.slice(-160));
+      assert(!reapUser.out.includes(String(userPid)), "reap must never name the user pid as killed");
+      assert(isAlive(userPid), "the user's process must SURVIVE --reap --yes");
+      fs.rmSync(userFile, { force: true });
+      fs.rmSync(userDir, { recursive: true, force: true });
+    } finally {
+      if (userPid) { try { process.kill(userPid); } catch {} }
+      fs.rmSync(userScript, { force: true });
+    }
+    } else {
+      assert(forcedPs.code === 0, "on posix the ps chain must work: " + forcedPs.err.slice(0, 200));
+      assert(JSON.parse(run(["--json"], { PIDCHECK_FORCE_PS: "1" }).out).scanned > 0, "posix enumeration must see processes");
+    }
+    }
+
+    // 15+16) AUDIT SCOPE HONESTY and SCOPE DISCLOSURE (cycles 19-20). One plant serves
+    mark("15+16");
+    //        both: a REAL out-of-scope orphan (relative filename, absolute cwd), the shape
+    //        the classifier cannot attribute. Audit must SAY whether --reap would act, and
+    //        the reap verdict must disclose its own blind spot instead of printing a bare
+    //        PASS on a machine that visibly carries an orphan.
+    const scopeFile = path.join(import.meta.dirname, "leak-probe-scope.js");
+    let scopePid = null;
+    try {
+      fs.writeFileSync(scopeFile, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+      const holder = spawn(process.execPath, ["-e",
+        `const{spawn}=require('child_process');const c=spawn(process.execPath,["leak-probe-scope.js"],{detached:true,stdio:"ignore"});c.unref();`,
+      ], { cwd: path.dirname(scopeFile), stdio: "ignore" });
+      await new Promise((r) => holder.on("exit", r));
+      await new Promise((r) => setTimeout(r, SETTLE));
+
+      // -- audit must name the disposition, including the honest negative
+      const auditOut = run(["--audit"]).out;
+      const line = auditOut.split(String.fromCharCode(10)).find((x) => x.includes("leak-probe-scope.js")) ?? "";
+      assert(line, "audit must list the out-of-scope orphan: " + auditOut.slice(-200));
+      assert(/out of reap scope/.test(line), "audit must say it is out of reap scope: " + line);
+      assert(!/zombie - reapable/.test(line), "audit must NOT call an out-of-scope process reapable: " + line);
+      scopePid = Number((line.match(/pid=(\d+)/) ?? [])[1] ?? 0) || null;
+      assert(scopePid && isAlive(scopePid), "audit line must yield the live pid");
+
+      // -- JSON discloses it, text reap discloses it, and neither touches it
+      const jsonDoc = JSON.parse(run(["--json"]).out);
+      const disclosed = (jsonDoc.outOfScope ?? []).find((o) => o.pid === scopePid);
+      assert(disclosed, "JSON must disclose the out-of-scope pid: " + JSON.stringify((jsonDoc.outOfScope ?? []).map((o) => o.pid)));
+      const reapOut = run(["--reap", "--yes"]);
+      assert(reapOut.code === 0, "out-of-scope processes must not fail the reap: " + reapOut.out.slice(-160));
+      assert(/OUTSIDE reap scope/.test(reapOut.out), "reap must disclose its blind spot: " + reapOut.out.slice(-200));
+      assert(/--audit/.test(reapOut.out), "the disclosure must point at --audit");
+      assert(!reapOut.out.includes(String(scopePid)), "reap must not name the out-of-scope pid as killed");
+      assert(isAlive(scopePid), "out-of-scope process must survive --reap --yes (it is not ours)");
+    } finally {
+      if (scopePid) { try { process.kill(scopePid); } catch {} }
+      fs.rmSync(scopeFile, { force: true });
+    }
+    assert(run(["--quiet"]).code === 0, "table clean after the audit-scope phase");
+
+    // 13) CONCURRENT REAPS (cycle 17): the TOCTOU guard was only ever proven on
+    mark("13");
+    //     synthetic tables. Real racing is the case it exists for - two sweeps killing
+    //     the same pid, or one killing a pid the other already reaped and Windows
+    //     recycled. This stages it: 3 orphans + one fixture whose parent is ALIVE, then
+    //     three simultaneous `--reap --yes --json` runs must (a) all exit 0/1, (b) kill
+    //     exactly the orphan set - no more, (c) never touch the live-parented fixture,
+    //     (d) leave a clean table.
+    // 60s deadman, not 25: the phase can run long on a loaded host, and if the holder
+    // expires mid-race its child becomes a REAL orphan (correctly reapable) while this
+    // test still assumes it is protected - a flaky premise, observed in a --reverse run.
+    // The fixture path arrives via argv (cycle 37) so the holder is not itself a fixture.
+    const raceHolder = spawn(process.execPath, ["-e",
+      `const{spawn}=require('child_process');const c=spawn(process.execPath,[process.argv[1]],{stdio:'ignore'});setTimeout(()=>{try{c.kill()}catch{};process.exit(0)},60000);`,
+      fixture,
+    ], { stdio: "ignore" });
+    let orphanPids = [];
+    let liveParentedPid = null;
+    try {
+      fs.writeFileSync(fixture, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+      for (let i = 0; i < 3; i++) {
+        const p = spawnDetachedFixture(fixture);
+        await new Promise((r) => p.on("exit", r));
+      }
+      // Poll until the setup is actually observable: 3 orphans AND the holder's child.
+      // No initial SETTLE: the poll's first attempt is the settle, and an extra fixed sleep
+      // here was pure cost (cycle 53).
+      const pre = await waitFor(() => {
+        const doc = JSON.parse(run(["--json"]).out);
+        const child = (doc.fixtures ?? []).find((f) => f.parentAlive && f.ppid === raceHolder.pid);
+        return (doc.orphans ?? []).length === 3 && child ? doc : null;
+      });
+      assert(pre, "race setup never became observable (3 orphans + the holder's child)");
+      orphanPids = pre.orphans.map((o) => o.pid).sort((a, b) => a - b);
+      // Exactly the holder's child. "Any fixture with a live parent" could select the
+      // holder itself (also a fixture, also live-parented), which made the assertion
+      // ambiguous.
+      liveParentedPid = pre.fixtures.find((f) => f.parentAlive && f.ppid === raceHolder.pid)?.pid ?? null;
+      assert(orphanPids.length === 3, "race setup needs exactly 3 orphans, got " + orphanPids.length);
+      assert(liveParentedPid, "race setup needs a fixture with a live parent");
+
+      const races = await Promise.all([0, 1, 2].map(() => new Promise((res) => {
+        const p = spawn(process.execPath, [path.join(import.meta.dirname, "pidcheck.mjs"), "--reap", "--yes", "--json"],
+          { stdio: ["ignore", "pipe", "pipe"] });
+        let out = "", err = "";
+        p.stdout.on("data", (d) => (out += d));
+        p.stderr.on("data", (d) => (err += d));
+        p.on("exit", (code) => res({ code, out, err }));
+      })));
+      for (const r of races) {
+        assert(r.code === 0 || r.code === 1, "concurrent reap exit code: " + r.code + " " + r.err.slice(-120));
+        if (r.out.trim()) assert(JSON.parse(r.out), "concurrent reap must emit valid JSON when it emits");
+      }
+      const killed = [...new Set(races.flatMap((r) => {
+        try { return JSON.parse(r.out).killed ?? []; } catch { return []; }
+      }))].sort((a, b) => a - b);
+      // SUBSET, not equality (cycle 30 flake): the pid that dies is killed by exactly one
+      // run, and if another run's kill wins by microseconds the winner throws ESRCH and
+      // nobody records it - so a dead orphan can be absent from the union. What must hold
+      // is that no run ever reports killing a pid outside the orphan set, plus every
+      // orphan really being dead (asserted below). Equality was a racy over-claim.
+      const foreign = killed.filter((pid) => !orphanPids.includes(pid));
+      assert(foreign.length === 0,
+        "concurrent reaps must never kill outside the orphan set: foreign=" + JSON.stringify(foreign) +
+        " killed=" + JSON.stringify(killed) + " want subset of " + JSON.stringify(orphanPids));
+      assert(!killed.includes(liveParentedPid), "the live-parented fixture must never be killed");
+      assert(isAlive(liveParentedPid), "live-parented fixture survived the race");
+      // Death is checked by IDENTITY, not by bare pid (cycle 45). Two traps made the old
+      // isAlive(pid) assertion flake: Windows recycles pids eagerly, so a pre-race pid can
+      // belong to an unrelated process by the time we assert; and a fixture left by an
+      // EARLIER phase still inside its deadman window is not this race's responsibility.
+      // So: each race orphan must be gone or running something else, and the sweep must see
+      // no orphan at all. The holder's child is expected to survive - that is the guard.
+      const after = JSON.parse(run(["--json"]).out);
+      const liveByPid = new Map((after.fixtures ?? []).map((f) => [f.pid, f]));
+      const stillOurs = orphanPids.filter((pid) => {
+        const f = liveByPid.get(pid);
+        return f && /fake\.js/.test(f.cmd);
+      });
+      assert(stillOurs.length === 0,
+        "race orphans must be dead, still running the fixture: " + JSON.stringify(stillOurs));
+      assert((after.orphans ?? []).length === 0,
+        "no orphan may remain after the race: " + JSON.stringify((after.orphans ?? []).map((o) => o.pid)));
+      assert(run(["--quiet"]).code === 0, "table clean after concurrent reaps");
+    } finally {
+      for (const pid of [...orphanPids, liveParentedPid]) if (pid) { try { process.kill(pid); } catch {} }
+      try { raceHolder.kill(); } catch {}
+      fs.rmSync(fixture, { force: true });
+      await new Promise((r) => setTimeout(r, 600));
+      run(["--reap", "--yes", "--quiet"]);
+    }
+    mark("24");
+
+    // 24) EXIT-CODE CONTRACT ON A CLEAN TABLE (cycle 39). The README promises
+    //     "0 = nothing to do (or reaped and verified)", but only the default mode was ever
+    //     pinned; the other seven were unverified, and an operator's most common invocation
+    //     is a healthy machine scanned with some flag. A probe across all 8 modes x 4 table
+    //     states found no inconsistency, so the contract is now the assertion: every mode
+    //     must return 0 on a clean table, and no mode may invent a non-zero verdict for a
+    //     machine that has nothing to report.
+    // One run per DISTINCT exit-code path (cycle 53). audit's three forms share a single
+    // `process.exit(0)`, so testing --audit --json and --audit --quiet here bought nothing
+    // and cost two full sweeps (~7s on a busy host); those forms are covered by phase 8,
+    // which asserts their JSON/text content rather than their exit code.
+    const cleanRow = [
+      ["default", []], ["--quiet", ["--quiet"]], ["--json", ["--json"]],
+      ["--reap", ["--reap"]], ["--reap --yes", ["--reap", "--yes"]],
+      ["--audit", ["--audit"]],
+    ];
+    for (const [label, args] of cleanRow) {
+      const r = run(args);
+      assert(r.code === 0, `${label} must exit 0 on a clean table, got ${r.code}: ` + (r.out || r.err).slice(-120));
+      assert(!/ORPHANS: \d+ leaked/.test(r.out), `${label} must not report leaks on a clean table`);
+    }
+    // --json must stay parseable in every mode that emits it, on a clean table too.
+    for (const args of [["--json"], ["--audit", "--json"], ["--reap", "--yes", "--json"]]) {
+      assert(typeof JSON.parse(run(args).out).scanned === "number", `${args.join(" ")} must emit a JSON document`);
+    }
+    mark("25");
+
+    // 25) PATH ALIASES (cycle 40): the harness directory can be spelled several ways - an
+    //     8.3 short name ("ROONE~1.DES"), a junction, a symlinked checkout - and a fixture
+    //     launched with a different spelling than the tool's own import.meta.dirname became
+    //     INVISIBLE to tier 2. Worse, the spelling can be HYBRID (short parent + long leaf),
+    //     which matches neither the raw nor the canonical directory prefix; the fix resolves
+    //     the candidate script itself. Proven here by running a COPY of the tool through the
+    //     short path while the fixture runs with the long one.
+    {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pc-alias-"));
+      let fixturePid = null;
+      try {
+        for (const f of ["pidcheck.mjs", "pidcheck-core.mjs"]) {
+          fs.copyFileSync(path.join(import.meta.dirname, f), path.join(tmp, f));
+        }
+        const longFixture = path.join(tmp, "fixture-alpha.js");   // NOT fake.js: that is tier 1
+        fs.writeFileSync(longFixture, "setTimeout(()=>{},60000);" + String.fromCharCode(10));
+        const plant = spawnDetachedFixture(longFixture);
+        await new Promise((r) => plant.on("exit", r));
+        await new Promise((r) => setTimeout(r, SETTLE));
+
+        // The copied tool, not the suite's: run() always prefixes the suite's own script.
+        const { spawnSync } = await import("node:child_process");
+        const runCopy = (exe, args) => {
+          const r = spawnSync(process.execPath, [exe, ...args], { encoding: "utf8", timeout: 90000 });
+          return { code: r.status, out: r.stdout || "", err: r.stderr || "" };
+        };
+        const viaLong = runCopy(path.join(tmp, "pidcheck.mjs"), ["--json"]);
+        assert(viaLong.out.trim().startsWith("{"), "the copied tool must emit JSON: " + (viaLong.err || viaLong.out).slice(0, 200));
+        const longDoc = JSON.parse(viaLong.out);
+        const planted = (longDoc.fixtures ?? []).find((f) => /fixture-alpha/.test(f.cmd));
+        assert(planted, "the fixture must be detected via the long path: " + viaLong.out.slice(0, 200));
+        fixturePid = planted.pid;
+
+        if (process.platform === "win32") {
+          const { execSync } = await import("node:child_process");
+          const shortDir = execSync(`for %I in (${tmp}) do @echo %~sI`, { encoding: "utf8", shell: "cmd.exe" })
+            .trim().split(String.fromCharCode(10)).pop().replace(/"/g, "");
+          const differs = shortDir && shortDir.toLowerCase() !== tmp.toLowerCase();
+          assert(differs, "this phase needs a path with an 8.3 alias; got " + JSON.stringify(shortDir));
+          const viaShort = runCopy(path.join(shortDir, "pidcheck.mjs"), ["--json"]);
+          assert(viaShort.out.trim().startsWith("{"), "the aliased invocation must emit JSON: " + (viaShort.err || viaShort.out).slice(0, 200));
+          const shortDoc = JSON.parse(viaShort.out);
+          assert((shortDoc.fixtures ?? []).some((f) => f.pid === fixturePid),
+            "a fixture must still be detected when the tool runs through a path alias: " + viaShort.out.slice(0, 240));
+        }
+      } finally {
+        if (fixturePid) { try { process.kill(fixturePid); } catch {} }
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+    flushMarks();
+  },
+
+  "pidcheck classifier battery (subprocess)": async () => {
+    // Pure-logic pinning of pidcheck-core.mjs: the fixture matrix (absolute path /
+    // inline -e marker / relative path that must NOT match), descendant walk, ancestor
+    // exclusion, the in-use reap guard, and zombieScan's parity with it. Process-free
+    // and millisecond-fast, so it can cover the shapes that are unsafe to stage for
+    // real (a supervisor hosting a live service) - and it catches a one-line
+    // regression in the guard that real-process tests would only catch by luck.
+    const { execFileSync } = await import("node:child_process");
+    const tool = path.join(import.meta.dirname, "pidcheck-battery.mjs");
+    let out = "";
+    try {
+      out = execFileSync(process.execPath, [tool], { encoding: "utf8", stdio: ["pipe", "pipe", "inherit"], timeout: 60000 });
+    } catch (e) {
+      assert(false, "pidcheck battery failed: " + String(e.stdout ?? e.message ?? "").slice(0, 300));
+    }
+    const m = out.match(/(\d+)\/\1 PASS/);
+    assert(m, "pidcheck battery must report N/N PASS: " + out.slice(-90));
+    ok(`pidcheck battery ${m[0]} (fixture matrix, in-use guard parity, parsers, audit lens)`);
   },
 
   "conformer battery (subprocess)": async () => {
@@ -1160,6 +2131,185 @@ const sections = {
     assert(rec.status === "stopped", "heartbeat did not resurrect stopped: " + rec.status);
     assert(rec.pid === foreignPid, "heartbeat did not steal pid");
     ok("daemon.json: resurrection guard holds (stopped stays stopped)");
+  },
+  "package test mirror in sync (cycle 606)": async (h) => {
+    // CODE QUALITY 606: the npm package shipped a tests/ SNAPSHOT - 176KB against a 252KB
+    // live suite, two batteries pointing at ../goal.ts (absent in the package layout), a
+    // stale .bak, and a BUILD-STAMP claiming 97/97 for a tree that could not pass. A
+    // newcomer's first run in the package failed for reasons that said nothing about the
+    // extension. The mirror is a CONTRACT now: one declared file set, compared by content
+    // (CRLF-folded), and this gate fails when the package copy drifts.
+    const live = import.meta.dirname;
+    // Running INSIDE the package mirror? Then drift is checked from the live tree, not
+    // here - comparing the package dir with itself would pass for the wrong reason.
+    if (path.basename(path.dirname(live)) === "pi-goal-package") {
+      console.log("  skipped: this run is the package mirror itself (drift is gated from the live tree)");
+      return;
+    }
+    const pkg = packageTestsDir(live);
+    if (!fs.existsSync(path.dirname(pkg))) {
+      console.log("  skipped: no pi-goal-package tree beside this checkout");
+      return;
+    }
+    const st = mirrorState(live, pkg);
+    assert(st.missing.length === 0, "mirror is missing live files: " + st.missing.join(", "));
+    assert(st.changed.length === 0, "mirror content drifted from live: " + st.changed.join(", ") + " (run node goal-tests/sync-mirror.mjs)");
+    assert(st.extra.length === 0, "package tests dir holds files outside the mirror set: " + st.extra.join(", "));
+    // The set must be a real closure, not a wish list: every file it names has to exist live.
+    for (const f of MIRROR_FILES) assert(fs.existsSync(path.join(live, f)), "MIRROR_FILES names a missing live file: " + f);
+    // And the package must be runnable on its own: the dual-layout EXT has to resolve there.
+    const pkgExt = path.join(path.dirname(pkg), "extensions", "goal.ts");
+    assert(fs.existsSync(pkgExt), "package extension missing: " + pkgExt);
+    assert(contentHash(pkgExt) === contentHash(path.join(EXT_DIR, "goal.ts")), "package goal.ts is not the live goal.ts (sync it before publishing)");
+    ok("mirror: " + MIRROR_FILES.length + " files byte-identical, no extras, package goal.ts is live");
+  },
+  "export report artifact (cycle 606)": async (h) => {
+    // Capability 606: every render surface lived in the TUI, so an operator away for a day
+    // had nothing to take away - nothing to paste into an issue, read on a phone, or attach
+    // to a handoff. /goal export writes one self-contained artifact. Pins: it carries the
+    // live state (goal text, todo pointer, inbox, diary), it is SCRUBBED (a report is the
+    // likeliest thing to leave the machine), it never overwrites silently, --json parses,
+    // and a link target is refused rather than written through.
+    await h.commands.goal.handler("loop export artifact pin", h.fakeCtx);
+    const KEY = "sk-ant-api03-PT606XPT606XPT606XPT60";
+    await h.tools.diary.execute("w1", { action: "write", title: "export probe entry", what: "carries " + KEY, how: "h", why: "y", kind: "work" });
+    await h.tools.goal.execute("t1", { action: "task", title: "EXPORT-PIN-TASK", text: "report must list me", priority: "high" });
+    await h.commands.goal.handler("todo next: verify the artifact", h.fakeCtx);
+    const notes = [];
+    const ctx = { ...h.fakeCtx, ui: { ...h.fakeCtx.ui, notify: (m) => notes.push(String(m)) } };
+    await h.commands.goal.handler("export", ctx);
+    const said = notes.join(" ");
+    const wrote = /Goal report written: (.+?) \((\d+) bytes, markdown\)/.exec(said);
+    assert(wrote, "export reports the written file: " + said.slice(0, 140));
+    const mdPath = wrote[1];
+    const md = fs.readFileSync(mdPath, "utf8");
+    assert(md.includes("export artifact pin"), "goal text present");
+    assert(md.includes("next: verify the artifact"), "todo pointer present");
+    assert(md.includes("EXPORT-PIN-TASK"), "open host task present");
+    assert(md.includes("export probe entry"), "diary entry present");
+    assert(md.includes("gates:") && md.includes("diary:") && md.includes("daemon:"), "env sections present");
+    assert(!md.includes(KEY), "secrets scrubbed out of the artifact");
+    assert(wrote[2] === String(Buffer.byteLength(md)), "reported size matches the file");
+
+    // same-second second export must land in a NEW file (no silent overwrite)
+    notes.length = 0;
+    await h.commands.goal.handler("export", ctx);
+    const md2 = /Goal report written: (.+?) \(/.exec(notes.join(" "))[1];
+    assert(md2 !== mdPath && fs.existsSync(md2), "second export in the same second gets its own file");
+
+    // --json: machine-readable and parseable
+    notes.length = 0;
+    await h.commands.goal.handler("export --json report.json", ctx);
+    const jsonPath = /Goal report written: (.+?) \(/.exec(notes.join(" "))[1];
+    const parsed = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+    assert(parsed.goal && parsed.goal.status === "active", "json goal block: " + JSON.stringify(parsed.goal && parsed.goal.status));
+    assert(parsed.tasks.items.some((t) => t.title === "EXPORT-PIN-TASK"), "json task list carries the open task");
+    assert(parsed.diary.entries >= 1, "json diary census");
+
+    // explicit existing path is refused without --force
+    notes.length = 0;
+    await h.commands.goal.handler("export report.json", ctx);
+    assert(/already exists/.test(notes.join(" ")), "existing target refused without --force");
+
+    // a stale daemon record reads as ONE condition, not "not running (pid N) · running"
+    fs.mkdirSync(path.join(h.CWD, ".pi-goal"), { recursive: true });
+    fs.writeFileSync(path.join(h.CWD, ".pi-goal", "daemon.json"), JSON.stringify({
+      pid: 999999, mandate: "m", auditOnly: false, startedAt: new Date().toISOString(),
+      status: "running", iterations: 7, lastBeat: new Date().toISOString(),
+    }, null, 2));
+    notes.length = 0;
+    await h.commands.goal.handler("export stale.md", ctx);
+    const stale = fs.readFileSync(path.join(h.CWD, "stale.md"), "utf8");
+    assert(/daemon: stale record \(status running, pid 999999 dead\)/.test(stale), "stale daemon record named once: " + (/daemon: .*/.exec(stale) || [""])[0].slice(0, 120));
+    assert(!/dead\)[^\n]*· running/.test(stale), "no contradictory second status field");
+
+    // a link at the target is refused (writethrough guard), never followed
+    const victim = path.join(h.CWD, "victim.txt");
+    fs.writeFileSync(victim, "untouched\n");
+    const linked = path.join(h.CWD, "linked-report.md");
+    try {
+      fs.symlinkSync(victim, linked);
+      notes.length = 0;
+      await h.commands.goal.handler("export linked-report.md --force", ctx);
+      assert(/symlink or hardlink/.test(notes.join(" ")), "link target refused: " + notes.join(" ").slice(0, 100));
+      assert(fs.readFileSync(victim, "utf8") === "untouched\n", "victim file untouched");
+    } catch (e) {
+      // Windows without developer mode cannot create symlinks: the guard is then untested here
+      if (!/EPERM|EACCES|privilege/.test(String(e.message))) throw e;
+    }
+    ok("export: state+inbox+diary artifact, scrubbed, unique name, json, link-refused");
+  },
+  "daemon singleton lock (cycle 605)": async (h) => {
+    // Reliability 605: two `--goal-daemon` processes could run against one workspace at
+    // once (and they resume the SAME session id). Both ran the loop: duplicate cycles,
+    // duplicate diary entries, concurrent edits - and the second rewrote daemon.json's
+    // pid, hiding the first. Pins: (1) the host-side peek refuses with the live pid and
+    // spawns nothing, (2) a STALE lock (dead pid, record still "running") is taken over
+    // by a real daemon child, (3) that child releases the lock on exit, (4) a lock whose
+    // pid disagrees with daemon.json cannot block a start (windows recycles pids and the
+    // lock is a plain file: naming a live foreign pid must not be enough on its own).
+    const meta = path.join(h.CWD, ".pi-goal");
+    fs.mkdirSync(meta, { recursive: true });
+    const lockPath = path.join(meta, "daemon.lock");
+    const infoPath = path.join(meta, "daemon.json");
+    const argPath = path.join(meta, "daemon-args.json");
+    const { spawn } = await import("node:child_process");
+    const sleeper = spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], { stdio: "ignore" });
+    const writeRecord = (pid, status) => fs.writeFileSync(infoPath, JSON.stringify({
+      pid, mandate: "m", auditOnly: false, startedAt: new Date().toISOString(),
+      status, iterations: 0, lastBeat: new Date().toISOString(),
+    }, null, 2));
+
+    // (1) live foreign daemon: refuse, and do not even attempt the spawn
+    writeRecord(sleeper.pid, "running");
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: sleeper.pid, at: new Date().toISOString() }));
+    const notes = [];
+    const ctx = { ...h.fakeCtx, ui: { ...h.fakeCtx.ui, notify: (m) => notes.push(String(m)) } };
+    await h.commands.goal.handler("daemon a second mandate", ctx);
+    const refused = notes.join(" ");
+    assert(/already running \(pid \d+\)/.test(refused), "refuses a second daemon with the live pid: " + refused.slice(0, 120));
+    assert(!fs.existsSync(argPath), "refusal happens before any spawn (no daemon-args.json)");
+    assert(JSON.parse(fs.readFileSync(infoPath, "utf8")).pid === sleeper.pid, "the running daemon's record is untouched");
+    // sleeper kept ALIVE: part (4) below needs the record to name a live pid.
+
+    // (2)+(3)+(4) stale takeover by a real daemon child, release on exit, and the rule that
+    // a lock pid disagreeing with the state record cannot hold the workspace: the record here
+    // names a LIVE pid (a planted or recycled-pid record) while the lock names a dead one, so
+    // the child must take over. (The "live pid that the record also claims" case above is the
+    // refusal; a real spawn would otherwise have to be launched to observe the non-refusal.)
+    const dead = (() => {
+      const p = spawn(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+      return p.pid;
+    })();
+    await new Promise((r) => setTimeout(r, 300));
+    writeRecord(sleeper.pid, "running");
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: dead, at: new Date().toISOString() }));
+    const worker = spawn(process.execPath, [path.join(import.meta.dirname, "daemon-lock-worker.mjs"), h.CWD, "2500"], { stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", errOut = "";
+    worker.stdout.on("data", (d) => { out += d; });
+    worker.stderr.on("data", (d) => { errOut += d; });
+    const exited = new Promise((r) => worker.on("exit", r));
+    // Poll for lock AND record together: the child writes the lock first and the record a
+    // few hundred microseconds later (same synchronous tick), so a lock-only poll races the
+    // record read and fails under load (observed in --reverse).
+    const held = await (async () => {
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        try {
+          const o = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+          const rec = JSON.parse(fs.readFileSync(infoPath, "utf8"));
+          if (o.pid === worker.pid && rec.pid === worker.pid) return o;
+        } catch { /* not yet written */ }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return undefined;
+    })();
+    assert(held !== undefined, "stale lock taken over by the daemon child: out=" + out.slice(-120) + " err=" + errOut.slice(-200));
+    assert(JSON.parse(fs.readFileSync(infoPath, "utf8")).pid === worker.pid, "takeover claimed the state record before starting");
+    await exited;
+    assert(!fs.existsSync(lockPath), "lock released on daemon exit (a leftover would strand the workspace)");
+    try { sleeper.kill(); } catch {}
+    ok("daemon singleton: refuse when live, reclaim when stale, release on exit");
   },
   "diary kind vocabulary (round 41)": async (h) => {
     // Round-41 pentest: a hand-written 400-char directive in a diary entry's kind field
@@ -1903,6 +3053,45 @@ const sections = {
     assert(!String(r.content[0].text).includes(KEY), "scrub applies through cache reparse");
     ok("day-parse cache: correct invalidation (tool + external) and scrub preserved");
   },
+  "diary parse cache: single bounded LRU write path (604)": async (h) => {
+    // Perf 604: the day-parse cache held 10 files against a 30-day corpus and evicted
+    // the NEWEST file first, so every search/summary/dashboard call re-parsed the whole
+    // diary (measured 230-400ms on a 30x120 corpus; 22ms after the fix). Three pins:
+    //   (1) STRUCTURE - every cache write goes through cacheDayParse, so a future
+    //       consumer cannot bypass the bounds or reintroduce FIFO-at-the-wrong-end;
+    //   (2) BOUNDS - file and entry caps both present and generous enough for a
+    //       two-month corpus (a shrink back to 10 is the actual regression);
+    //   (3) BEHAVIOR - an unchanged day file is NOT re-read for a second search. The
+    //       read counter is the observable: a re-parse shows up as fs traffic on that
+    //       exact path, not as a timing number (floors swing 3-7x on this machine).
+    const src = fs.readFileSync(EXT, "utf8");
+    const sets = (src.match(/dayParseCache\.set\(/g) || []).length;
+    assert(sets === 1, "exactly one cache write site (inside cacheDayParse): " + sets);
+    const fnAt = src.indexOf("function cacheDayParse(");
+    assert(fnAt > 0, "cacheDayParse present");
+    const fnBody = src.slice(fnAt, fnAt + 900);
+    assert(/dayParseCache\.set\(/.test(fnBody) && /dayParseCache\.delete\(name\)/.test(fnBody), "write + LRU touch live in cacheDayParse");
+    const files = Number((src.match(/const MAX_DIARY_CACHED_FILES = (\d+);/) || [])[1]);
+    const entriesCap = Number((src.match(/const MAX_DIARY_CACHED_ENTRIES = (\d+);/) || [])[1]);
+    assert(files >= 32, "file bound covers a month+ of history: " + files);
+    assert(entriesCap >= 5000, "entry bound covers a month+ of history: " + entriesCap);
+    const callers = (src.match(/cacheDayParse\(name, sig, /g) || []).length;
+    assert(callers >= 4, "both consumers (miss + hit) route through it: " + callers);
+
+    // (3) behavior: count opens of the day file during a second, unchanged search.
+    await h.tools.diary.execute("w604", { action: "write", title: "cache hit probe", what: "w", how: "h", why: "y", kind: "work" });
+    await h.tools.diary.execute("s604a", { action: "search", query: "cache hit probe" }); // populate
+    // NOTE: a behavioral pin (count fs reads on the second search) is NOT possible here: the
+    // extension imports node:fs as an ESM namespace, so a CJS patch + syncBuiltinESMExports
+    // is invisible to it (measured: 0 calls counted even for a full cold parse). Timing is
+    // the only other observable and it swings 3-7x per run on this host. The structural pins
+    // above are what actually discriminate: the pre-604 file scores 2 write sites and a
+    // bound of 10, i.e. this gate fails on it for the right reason.
+    const evictAt = src.indexOf("const oldest = dayParseCache.keys().next()");
+    assert(evictAt > fnAt && evictAt < fnAt + 900, "eviction lives only in cacheDayParse");
+    assert((src.match(/dayParseCache\.keys\(\)\.next\(\)/g) || []).length === 1, "no second eviction loop (FIFO-at-the-wrong-end regression)");
+    ok("parse cache: one bounded LRU write path, eviction in one place");
+  },
   "cached diary entries frozen (cycle 232)": async (h) => {
     // Reliability cycle 232: the day-parse cache shares entry OBJECTS across consumers
     // until size|mtime changes. A future consumer mutating an entry would poison every
@@ -1939,8 +3128,34 @@ const sections = {
     assert(rawSettings.compaction?.enabled === true, "compaction enabled");
     const ord = Number(rawSettings.compaction?.reserveTokens);
     assert(ord > 40000 && ord < 60000, "ordinary reserve sane for 80% on 262144-class windows: " + ord);
-    const glm = Number(rawSettings.compaction?.modelOverrides?.["logfare/glm-5.3"]?.reserveTokens);
-    assert(glm > 180000 && glm < 240000, "1M-window override sane for 80%: " + glm);
+    // 80%-compaction overrides, asserted as a PROPERTY rather than one model name (cycle 49).
+    // They used to pin "logfare/glm-5.3" by name; when the logfare catalog was replaced that
+    // model moved to another provider and the assertion became NaN -> red suite, with nothing
+    // actually wrong. A config assertion must test the invariant, not the catalog of the day.
+    const catalog = JSON.parse(fs.readFileSync(path.join(os.homedir(), ".pi", "agent", "models.json"), "utf8"));
+    const known = new Set();
+    for (const [pname, pv] of Object.entries(catalog.providers ?? {})) {
+      for (const m of pv.models ?? []) known.add(pname + "/" + m["id"]);
+    }
+    const overrides = rawSettings.compaction?.modelOverrides ?? {};
+    const keys = Object.keys(overrides);
+    assert(keys.length > 0, "compaction modelOverrides must not be empty");
+    const phantom = keys.filter((k) => !known.has(k));
+    assert(phantom.length === 0,
+      "compaction overrides reference models that no longer exist (inert config): " + phantom.join(", "));
+    const bigWindow = keys.filter((k) => {
+      const id = k.slice(k.indexOf("/") + 1);
+      const m = (catalog.providers[k.slice(0, k.indexOf("/"))]?.models ?? []).find((x) => x["id"] === id);
+      return m && Number(m.contextWindow) >= 1000000;
+    });
+    assert(bigWindow.length > 0, "at least one 1M-window model must carry a raised reserve: " + keys.join(", "));
+    for (const k of keys) {
+      const r = Number(overrides[k].reserveTokens);
+      assert(Number.isFinite(r) && r > ord, "override reserve must beat the default for " + k + ": " + r);
+    }
+    const raised = bigWindow.map((k) => Number(overrides[k].reserveTokens));
+    assert(raised.some((r) => r >= 150000),
+      "a 1M-window override must leave real room for a summary (>=150k): " + raised.join(", "));
 
     // Operator directive 2026-11-19: overnight runs were killed by (1) the no-progress
     // pause, (2) the [GOAL BLOCKED] marker pause, (3) goal-tool action=blocked. All three
@@ -2572,6 +3787,13 @@ for (const [name, fn] of entries) {
   try {
     await fn(h);
   } catch (e) {
+    // A section that throws must FAIL the suite (cycle 41). Only assert() counted before,
+    // so any other error - a JSON parse, a TypeError, an fs failure - printed
+    // "SECTION FAILED" and then left the summary reading "0 failed": a false green that
+    // hid a crashed section, and made exit code 0 indistinguishable from a clean run.
+    failed++;
+    const line = `${name}: ${e.message}`;
+    failures.push(line);
     console.error(`  SECTION FAILED: ${name}: ${e.message}`);
   } finally {
     const __ms = performance.now() - __t0;
@@ -2584,6 +3806,48 @@ if (process.env.GOAL_SUITE_TIMING === "1") {
   for (const s of sectionTimings) console.log(`  ${s.ms.toFixed(1).padStart(7)} ms  ${s.name}`);
   console.log("  slowest-5: " + [...sectionTimings].sort((a, b) => b.ms - a.ms).slice(0, 5).map((s) => `${s.name} (${s.ms.toFixed(0)}ms)`).join(", "));
 }
+// TEARDOWN FILE GATE (cycle 11): cycle 4 gated PROCESS leaks at teardown, but the same
+// audit found a FIXTURE FILE surviving a failed run on disk (fake.js left behind when
+// an assertion threw before its rmSync). Disk fixtures had no gate either - and a
+// stale fake.js changes the next run's verdicts (pidcheck would classify other
+// processes against a leftover fixture). Anything this suite writes into its own
+// directory must be gone when it finishes.
+{
+  const dir = path.resolve(import.meta.dirname);
+  const leftovers = fs.readdirSync(dir).filter((n) => /^(fake|leak-probe|fake-super)[\w-]*\.(mjs|js)$/.test(n));
+  if (leftovers.length) {
+    failed++;
+    failures.push("fixture files left on disk: " + leftovers.join(", "));
+    console.error("  TEARDOWN FAILED - fixture files left on disk: " + leftovers.join(", "));
+  }
+}
+
+// TEARDOWN LEAK GATE (cycle 4): the mid-suite pidcheck section only observes the
+// table at its own point in the order, so a section that leaks AFTER it (daemons,
+// holders, goal child processes) went unnoticed. This runs the same sweep once the
+// last section is done, with a bounded settle: a child that is merely exiting must
+// not flake the run, but a fixture that outlives the suite must fail it.
+{
+  const { execFileSync } = await import("node:child_process");
+  const script = path.join(import.meta.dirname, "pidcheck.mjs");
+  let last = "";
+  let clean = false;
+  for (let attempt = 0; attempt < 8 && !clean; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 800));
+    try {
+      execFileSync(process.execPath, [script, "--quiet"], { encoding: "utf8", stdio: ["pipe", "pipe", "pipe"], timeout: 60000 });
+      clean = true;
+    } catch (e) {
+      last = String(e.stdout ?? "") + String(e.message ?? "");
+    }
+  }
+  if (!clean) {
+    failed++;
+    failures.push("process leak survived the suite: " + last.trim().slice(-300));
+    console.error("  TEARDOWN FAILED - processes leaked by this run:" + String.fromCharCode(10) + last.trim());
+  }
+}
+
 const here = process.cwd();
 // SAFETY: this cleanup nukes fixtures; it must NEVER run outside this suite directory
 // (an invocation from the repo root once deleted the real home goal-diary - 2026-11-16

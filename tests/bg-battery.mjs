@@ -31,7 +31,17 @@ const jiti = createJiti(import.meta.url, { fsCache: true,
 // note: alias key must be 'typebox' (the import specifier in the extension)
 jiti.options.alias.typebox = path.join(NM, "typebox/build/index.mjs");
 
-const EXT = path.join(import.meta.dirname, "..", "background-jobs.ts");
+// Layout-safe target resolution (cycle 606): the live install lays the extension next to
+// this dir (goal-tests/..), the npm package lays it under extensions/ - the same test file
+// must work in both trees, not only in the tree it was written in (the package suite was
+// red for exactly this reason: holder-battery and bg-battery pointed at a file that is not
+// there). Same rule as perf-probe.mjs.
+function siblingExt(file) {
+	const flat = path.join(import.meta.dirname, "..", file);
+	return fs.existsSync(flat) ? flat : path.join(import.meta.dirname, "..", "extensions", file);
+}
+
+const EXT = siblingExt("background-jobs.ts");
 
 let passed = 0, failed = 0;
 const failures = [];

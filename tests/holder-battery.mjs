@@ -8,7 +8,11 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { spawn } from "node:child_process";
 
-const goalTs = path.join(import.meta.dirname, "..", "goal.ts");
+// Layout-safe (cycle 606): goal-tests/.. in the live install, extensions/ in the npm
+// package - the same file has to find goal.ts in both trees.
+const goalTs = fs.existsSync(path.join(import.meta.dirname, "..", "goal.ts"))
+	? path.join(import.meta.dirname, "..", "goal.ts")
+	: path.join(import.meta.dirname, "..", "extensions", "goal.ts");
 const src = fs.readFileSync(goalTs, "utf8");
 const i = src.indexOf("const DAEMON_HOLDER_SOURCE = [");
 const j = src.indexOf("].join(", i);
@@ -49,7 +53,12 @@ try {
   // Poll-with-deadline instead of fixed sleeps: under load a fixed 350ms can miss the
   // 80ms-interval tick, producing flaky FAILs (cycle 88 finding). Polls every 60ms up
   // to 4s for the predicate - timing-robust on loaded machines.
-  const pollTo = async (pred, ms = 8000) => { const dl = Date.now() + ms; while (Date.now() < dl) { if (pred()) return true; await new Promise((r) => setTimeout(r, 60)); } return pred(); };
+  // Deadline raised 8s -> 25s (cycle 51): under load (a --reverse suite run has other
+  // phases competing) a legitimate handoff can take longer than 8s, and the battery then
+  // reported "FAIL legit handoff {pid} written" for a holder that was merely slow. The poll
+  // still fails fast when the condition is genuinely absent - it just stops calling a slow
+  // machine a broken one.
+  const pollTo = async (pred, ms = 25000) => { const dl = Date.now() + ms; while (Date.now() < dl) { if (pred()) return true; await new Promise((r) => setTimeout(r, 60)); } return pred(); };
   // 1) legit path: handoff pid written, child spawned
   const meta1 = path.join(base, "m1");
   fs.mkdirSync(meta1);
