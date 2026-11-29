@@ -2839,14 +2839,18 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		if (!info) return undefined;
 		const alive = processAlive(info.pid);
 		const ageMs = info.lastBeat ? Date.now() - Date.parse(info.lastBeat) : Infinity;
+		// A dead pid with a live-looking record used to render "not running (pid N) · running",
+		// which reads as a contradiction in every artifact (/goal export carries this line).
+		// Name the condition and the cure instead; the recorded status is preserved as data.
 		const health = !alive
-			? `not running (pid ${info.pid})`
+			? `stale record (status ${singleLine(String(info.status ?? "?"))}, pid ${info.pid} dead) - /goal daemon stop clears it`
 			: Number.isFinite(ageMs) && ageMs > DAEMON_STALE_MS
 				? `no heartbeat for ${formatDuration(ageMs)}`
 				: `running (beat ${formatDuration(ageMs)} ago)`;
 		return {
 			id: `daemon pid ${info.pid}`,
-			statusLine: `${health} · ${singleLine(String(info.status ?? "?"))} · ${info.iterations ?? 0} cycles · mandate: ${truncate(scrubSecrets(singleLine(info.mandate ?? "")), 60)}`,
+			// The recorded status earns a field only when it is not already named above.
+			statusLine: `${health}${alive ? " · " + singleLine(String(info.status ?? "?")) : ""} · ${info.iterations ?? 0} cycles · mandate: ${truncate(scrubSecrets(singleLine(info.mandate ?? "")), 60)}`,
 		};
 	}
 
@@ -4188,6 +4192,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		"max-iterations",
 		"max-hours",
 		"summary",
+		"export",
 		"focus",
 		"defer",
 		"dashboard",
@@ -4222,7 +4227,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 
 	pi.registerCommand("goal", {
 		description:
-			"Set or manage a persistent autonomous goal (/goal <text>; /goal loop <mandate>; | dashboard|summary|today [h]|health|doctor|suite|suite full|suite gates|cycles|answers [N]|answers <id>|journal [N]|journal arch <day>|todo|notes [N]|uptime|schedule for check-ins, diagnosis, gates, rollups, questions & answers, journal, schedule & resume pointer | sessions [N]|sessions open <id>|session-doctor|workspaces|fleet for pi session storage: browse, launch lines, health, fleet view (mandate/state/staleness; fleet activity [N] = the last diary titles per workspace) | focus|defer|ask <q>|ask retract [confirm] <id>|inbox for steering, questions, answers, retraction & inbox | daemon|daemon-audit|tasks|diary <q>|diary archive [h]|task <id> show|task <id> retract|pause|resume|done|clear)",
+			"Set or manage a persistent autonomous goal (/goal <text>; /goal loop <mandate>; | dashboard|summary|today [h]|health|doctor|suite|suite full|suite gates|cycles|answers [N]|answers <id>|journal [N]|journal arch <day>|todo|notes [N]|uptime|schedule for check-ins, diagnosis, gates, rollups, questions & answers, journal, schedule & resume pointer | sessions [N]|sessions open <id>|session-doctor|workspaces|fleet for pi session storage: browse, launch lines, health, fleet view (mandate/state/staleness; fleet activity [N] = the last diary titles per workspace) | focus|defer|ask <q>|ask retract [confirm] <id>|inbox for steering, questions, answers, retraction & inbox | daemon|daemon-audit|tasks|diary <q>|diary archive [h]|task <id> show|task <id> retract|pause|resume|done|clear|export [--json] [path] [--force])",
 		getArgumentCompletions: (prefix) => {
 			const first = prefix.trimStart();
 			if (first.includes(" ")) return null;
@@ -5467,6 +5472,107 @@ if (rest) {
 						} catch {}
 						if (!schAny) schLines.push("nothing scheduled or recorded yet.");
 						safeNotify(ctx, schLines.join(String.fromCharCode(10)), "info");
+						return;
+					}
+					case "export": {
+						// Capability 606: every render surface lives in the TUI, so an operator who was away
+						// for a day had nothing to take with them - nothing to paste into an issue, read on a
+						// phone, or attach to a handoff. This writes ONE self-contained artifact: state + todo,
+						// gate freshness, daemon, inbox census, diary health + the newest entries. Scrubbed
+						// (a report is the likeliest thing to leave this machine), bounded, and never written
+						// through a link.
+						const exportArgs = rest.split(/\s+/).filter(Boolean);
+						const asJson = exportArgs.includes("--json");
+						const forceOut = exportArgs.includes("--force");
+						const wantPath = exportArgs.find((a) => !a.startsWith("--"));
+						const now = new Date();
+						const tasksAll = listTasks(cwd);
+						const openTasks = tasksAll.filter((t) => t.status !== "done");
+						const dh = diaryHealth(cwd);
+						const digest = diaryDigest(cwd);
+						const dline = daemonStatusLine(cwd);
+						let gatesRec: { at?: string; ok?: boolean; gates?: Array<{ ok: boolean }> } | null = null;
+						try {
+							const rec = JSON.parse(readHead(path.join(metaDir(cwd), "last-gates.json"), 4096) || "null");
+							if (rec && typeof rec === "object") gatesRec = rec as { at?: string; ok?: boolean; gates?: Array<{ ok: boolean }> };
+						} catch { /* no gate record yet */ }
+						const gatesAge = gatesRec && typeof gatesRec.at === "string" ? Date.now() - Date.parse(gatesRec.at) : NaN;
+						const gatesLine =
+							gatesRec && Number.isFinite(gatesAge) && gatesAge > 0
+								? "last full run " + (gatesRec.ok ? "PASS" : "FAIL") + " " + formatDuration(gatesAge) + " ago" + (Array.isArray(gatesRec.gates) ? " (" + gatesRec.gates.filter((g) => g.ok).length + "/" + gatesRec.gates.length + ")" : "")
+								: Number.isFinite(gatesAge)
+									? "record has a future-dated timestamp (hand-edited?)"
+									: "no gate record - /goal suite full runs them";
+						const stamp = localDateStamp(now) + "-" + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds());
+						const ext = asJson ? ".json" : ".md";
+						let outPath = wantPath ? path.resolve(cwd, wantPath) : path.join(cwd, "goal-report-" + stamp + ext);
+						// Same-second double export must not silently overwrite (the 229 lesson, report side).
+						if (!wantPath) for (let n = 2; fs.existsSync(outPath) && n < 50; n++) outPath = path.join(cwd, "goal-report-" + stamp + "-" + n + ext);
+						try {
+							const lst = fs.lstatSync(outPath);
+							if (lst.isSymbolicLink() || lst.nlink > 1) { safeNotify(ctx, "export: target is a symlink or hardlink - refusing to write through it", "warning"); return; }
+							if (lst.isDirectory()) { safeNotify(ctx, "export: target is a directory", "warning"); return; }
+							if (!forceOut) { safeNotify(ctx, "export: " + outPath + " already exists - pass another path or --force", "warning"); return; }
+						} catch { /* ENOENT: the normal case */ }
+						const reportGoal = state
+							? {
+									id: state.id, text: state.text, status: state.status, mode: state.mode, focus: state.focus ?? null,
+									todo: state.todoLine ?? null, continuations: state.continuations, workedMs: state.workedMs,
+									createdAt: state.createdAt, maxIterations: state.maxIterations, maxHours: state.maxHours,
+									auditOnly: state.auditOnly, daemonMode: state.daemonMode, notes: state.notes.slice(-5),
+								}
+							: null;
+						let body: string;
+						if (asJson) {
+							body = JSON.stringify({
+								at: now.toISOString(),
+								workspace: cwd,
+								goal: reportGoal,
+								gates: gatesRec,
+								daemon: dline ? { status: singleLine(dline.statusLine) } : null,
+								tasks: { total: tasksAll.length, open: openTasks.length, items: openTasks.slice(0, 30).map((t) => ({ id: t.id, title: t.title, priority: t.priority, status: t.status })) },
+								diary: { entries: dh.entries, files: dh.files, problems: dh.problems.length, corpusEntries: digest.total, digestLines: digest.lines.slice(0, 12) },
+							}, null, 2) + String.fromCharCode(10);
+						} else {
+							const md: string[] = [];
+							md.push("# Goal report - " + now.toISOString());
+							md.push("");
+							md.push("workspace: " + cwd);
+							md.push("goal: " + (state ? state.status + " - " + state.mode + (state.focus ? " (" + state.focus + ")" : "") + " - " + state.continuations + " continuation(s) - worked " + formatDuration(state.workedMs) + " - created " + new Date(state.createdAt).toISOString() : "none"));
+							if (state) md.push("todo: " + (state.todoLine ? state.todoLine : "none"));
+							md.push("gates: " + gatesLine);
+							md.push("daemon: " + (dline ? singleLine(dline.statusLine) : "no daemon record"));
+							md.push("diary: " + (dh.files === 0 ? "no files yet" : dh.problems.length === 0 ? "healthy (" + dh.entries + " entries, " + dh.files + " file(s))" : dh.problems.length + " problem(s) - /goal diary doctor lists them"));
+							md.push("");
+							md.push("## Goal text");
+							md.push(state ? state.text : "no goal set");
+							if (state && state.notes.length > 0) {
+								md.push("");
+								md.push("## Notes (last " + Math.min(5, state.notes.length) + ")");
+								for (const n of state.notes.slice(-5)) md.push("- " + n);
+							}
+							md.push("");
+							md.push("## Host tasks (" + openTasks.length + " open of " + tasksAll.length + ")");
+							md.push(listTasksReport(cwd));
+							md.push("");
+							md.push("## Diary - newest entries");
+							for (const l of digest.lines.slice(0, 12)) md.push(l);
+							body = md.join(String.fromCharCode(10)) + String.fromCharCode(10);
+						}
+						body = scrubSecrets(body);
+						const MAX_GOAL_REPORT_BYTES = 200_000;
+						if (body.length > MAX_GOAL_REPORT_BYTES) {
+							// JSON truncated is not JSON: refuse rather than hand out a file that cannot parse.
+							if (asJson) { safeNotify(ctx, "export: report would exceed " + MAX_GOAL_REPORT_BYTES + " bytes as JSON - rerun without --json (the markdown form truncates with a marker)", "warning"); return; }
+							body = body.slice(0, MAX_GOAL_REPORT_BYTES) + String.fromCharCode(10) + "[report truncated at " + MAX_GOAL_REPORT_BYTES + " bytes]" + String.fromCharCode(10);
+						}
+						try {
+							atomicWrite(outPath, body);
+						} catch (err) {
+							safeNotify(ctx, "export: could not write " + outPath + " - " + truncate(String((err as Error)?.message ?? err), 120), "error");
+							return;
+						}
+						safeNotify(ctx, "Goal report written: " + outPath + " (" + Buffer.byteLength(body) + " bytes, " + (asJson ? "JSON" : "markdown") + ")", "info");
 						return;
 					}
 					case "health": {

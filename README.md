@@ -16,8 +16,9 @@ After `pi install`, just talk to pi - or use the slash commands:
 That's it: the goal survives compaction and restarts; the loop records a diary
 entry every cycle, hands you host-tasks in `~/goal-inbox/` (bell + OSC 777
 notifications), and never self-stops - pause it with `/goal pause`, check it
-with `/goal status`, see all workspaces at once with `/goal fleet`, and get the
-morning briefing with `/goal today`.
+with `/goal status`, see all workspaces at once with `/goal fleet`, get the
+morning briefing with `/goal today`, and take the whole thing away as one file
+with `/goal export` (markdown or `--json`, scrubbed, size-capped).
 
 Single-shot goals work too: `/goal refactor the auth module and add tests`.
 
