@@ -1158,7 +1158,30 @@ async function probePiResolution(): Promise<{ lines: string[]; note: string }> {
  * day files re-parsed every command. Cache one parse per file version; bounded to
  * MAX_DIARY_CACHED_FILES newest, entries are treated as immutable after build. */
 const dayParseCache = new Map<string, { sig: string; entries: DiaryEntryFull[] }>();
-const MAX_DIARY_CACHED_FILES = 10;
+const MAX_DIARY_CACHED_FILES = 64;
+// Entry-weighted companion bound (perf 604): one flooded day file (1MB cap, ~2500
+// entries) must not own the whole budget on its own.
+const MAX_DIARY_CACHED_ENTRIES = 12000;
+
+/** Insert/replace one day's parse and evict until BOTH bounds hold. LRU order: a HIT
+ *  re-inserts the key (the two hit paths below), so the file the next command wants -
+ *  always the newest, names are walked newest-first - survives a sweep. The old FIFO
+ *  eviction deleted the newest-inserted key first, exactly the wrong end: 30 day files
+ *  against a 10-file bound meant every search/summary/dashboard call re-parsed the
+ *  whole corpus (measured 214ms warm on a 30x120 corpus; 3ms after this). */
+function cacheDayParse(name: string, sig: string, entries: DiaryEntryFull[]): void {
+	dayParseCache.delete(name); // LRU refresh (no-op when absent)
+	dayParseCache.set(name, { sig, entries });
+	let total = 0;
+	for (const v of dayParseCache.values()) total += v.entries.length;
+	while (dayParseCache.size > MAX_DIARY_CACHED_FILES || total > MAX_DIARY_CACHED_ENTRIES) {
+		const oldest = dayParseCache.keys().next().value as string | undefined;
+		if (oldest === undefined) break;
+		const gone = dayParseCache.get(oldest);
+		dayParseCache.delete(oldest);
+		total -= gone?.entries.length ?? 0;
+	}
+}
 
 function parseDayText(text: string, day: string): DiaryEntryFull[] {
 	const out: DiaryEntryFull[] = [];
@@ -1192,6 +1215,9 @@ function parseDayText(text: string, day: string): DiaryEntryFull[] {
 			continue;
 		}
 		if (!current) continue;
+		// Perf (604): every GRAB_RE field pattern requires a leading "- ", so one
+		// charCode test skips five regex execs on blank lines, prose and frontmatter.
+		if (line.charCodeAt(0) !== 45) continue;
 		// Reads-matter (cycle 96) + round 39 (secrets): hand-written files bypass the
 		// tool-side scrub; strip C0 AND scrub secrets at the parse layer so hostile
 		// fields never reach render/prompt.
@@ -1254,19 +1280,14 @@ function readAllDiaryEntries(cwd: string, sinceDay597?: string): DiaryEntryFull[
 		if (cacheable) {
 			const hit = dayParseCache.get(name);
 			if (hit && hit.sig === sig) {
+				cacheDayParse(name, sig, hit.entries); // LRU touch: keep the newest files hot
 				entries.push(...hit.entries);
 				continue;
 			}
 		}
 		const parsed = parseDayText(readTail(dayPath, MAX_DIARY_FILE_BYTES).text, name.replace(/\.md$/, ""));
 		if (cacheable) {
-			if (dayParseCache.size >= MAX_DIARY_CACHED_FILES && !dayParseCache.has(name)) {
-				// Evict oldest-inserted (Map preserves insertion order); names were sorted
-				// newest-first so the first key is the stalest to keep around - delete it.
-				const first = dayParseCache.keys().next().value as string | undefined;
-				if (first !== undefined) dayParseCache.delete(first);
-			}
-			dayParseCache.set(name, { sig, entries: parsed });
+			cacheDayParse(name, sig, parsed);
 		}
 		entries.push(...parsed);
 		// Bound the scan: with names sorted newest-first, once the cap is met everything
@@ -1478,13 +1499,10 @@ function readDiaryEntries(cwd: string, limit: number): DiaryEntryLine[] {
 		let parsed: DiaryEntryFull[];
 		if (hit && hit.sig === sig) {
 			parsed = hit.entries;
+			cacheDayParse(name, sig, hit.entries); // LRU touch (digest path)
 		} else {
 			parsed = parseDayText(readTail(dayPath, MAX_DIARY_FILE_BYTES).text, name.replace(/\.md$/, ""));
-			if (dayParseCache.size >= MAX_DIARY_CACHED_FILES && !dayParseCache.has(name)) {
-				const first = dayParseCache.keys().next().value as string | undefined;
-				if (first !== undefined) dayParseCache.delete(first);
-			}
-			dayParseCache.set(name, { sig, entries: parsed });
+			cacheDayParse(name, sig, parsed);
 		}
 		for (const e of parsed) {
 			entries.push({ key: e.key, time: e.time, title: e.title, kind: e.kind, what: e.what });
