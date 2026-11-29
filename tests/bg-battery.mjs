@@ -204,6 +204,32 @@ console.log("\n[8] jobs.json survives; unique-prefix lookup");
 	await cleanup(h.CWD);
 }
 
+console.log("\n[9] explosive update_filter refused (pentest 2026-11-29)");
+{
+	// The filter runs on the extension's own thread against every output line, so a
+	// catastrophically backtracking pattern freezes pi (no tool replies, no stop).
+	// Every shape below is exponential; each must be refused AT THE DOOR, fast.
+	const h = await freshHarness();
+	const explosive = ["(a+)+b", "(.*)*", "(?:x*)+", "([0-9]{2,})+", "(\\w+)+$"];
+	for (const pat of explosive) {
+		const t0 = Date.now();
+		const res = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: pat });
+		const ms = Date.now() - t0;
+		assert(res.details.ok === false, `explosive ${pat} refused`, res.content[0].text);
+		assert(/backtracks catastrophically/.test(res.content[0].text), `refusal names the reason for ${pat}`, res.content[0].text);
+		assert(ms < 2000, `refusal is fast for ${pat} (${ms}ms)`, `took ${ms}ms`);
+	}
+	const longPat = "(?:DONE|FAIL)" + "|".repeat(1) + "x".repeat(401);
+	const longRes = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: longPat });
+	assert(/too long/.test(longRes.content[0].text) && longRes.details.ok === false, "over-long filter refused", longRes.content[0].text);
+	// Bounded repeats cannot blow up: a sloppy-but-safe filter must still be accepted.
+	const bounded = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: "(a+){2,10}", on_finish: "notify" });
+	assert(bounded.details.ok === true, "bounded nested repeat accepted", bounded.content[0].text);
+	const plain = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: "DONE|FAIL|error", on_finish: "notify" });
+	assert(plain.details.ok === true, "literal alternative filter accepted", plain.content[0].text);
+	await cleanup(h.CWD);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) { console.log(failures.join("\n")); process.exit(1); }
 // The pollers keep the process alive (they are unref'd in pi but the harness

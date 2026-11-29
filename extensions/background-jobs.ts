@@ -106,6 +106,33 @@ function clip(text: string, max: number): string {
 	return single.length <= max ? single : `${single.slice(0, max - 1)}… [truncated]`;
 }
 
+const MAX_FILTER_CHARS = 400;
+
+/**
+ * Catastrophic-backtracking screen for user/model-supplied update_filter patterns
+ * (pentest 2026-11-29). The filter is compiled once and run against EVERY line of a
+ * job's output inside the 500ms poller - on the extension's own thread. A pattern such
+ * as (a+)+b is exponential in the line length, so one 30-char noise line freezes pi
+ * itself: no tool replies, no goal continuation, no stop (measured on this box:
+ * /(a+)+b/i takes 0.95s on 22 chars, 2.2s on 26, 8.2s on 28 - roughly 4x per two
+ * chars, so a 40-char log line is effectively forever, and the poller re-runs it per
+ * line per tick).
+ *
+ * Screen shape: a GROUP that already contains an unbounded quantifier, itself quantified
+ * by an unbounded quantifier - (a+)+, (.*)*, (?:x*)+, ([0-9]{2,})+. Bounded repeats
+ * ({2,10}) cannot blow up exponentially and stay allowed. Residual risk (documented, not
+ * screened): overlapping ALTERNATION inside a quantified group, e.g. (a|aa)+, and
+ * backreference bombs - rare in a log filter, and both need the pattern itself to be
+ * adversarial rather than merely sloppy.
+ */
+function looksExplosive(pattern: string): boolean {
+	const atom = "(?:\\\\[\\s\\S]|[^()\\\\])*";
+	// Only OPEN-ENDED repeats count: {2,} is unbounded, {2,10} is bounded and cannot
+	// blow up exponentially (a bounded outer repeat over a bounded inner is linear work).
+	const unbounded = "(?:[+*]|\\{\\d+,\\})";
+	return new RegExp(`\\(${atom}${unbounded}${atom}\\)${unbounded}`).test(pattern);
+}
+
 /**
  * Round-84 secret scrub (the goal.ts doctrine, minimal port): command lines render
  * into tool results and notifications; a command (planted via a hand-edited
@@ -234,6 +261,9 @@ interface LiveJob {
 }
 
 const live = new Map<string, { jobs: Map<string, LiveJob>; pending: string[]; timer?: NodeJS.Timeout }>();
+
+/** Job ids already reported for an explosive update_filter (one line per job, not per tick). */
+const explosiveFilterWarned = new Set<string>();
 
 function liveFor(cwd: string): { jobs: Map<string, LiveJob>; pending: string[]; timer?: NodeJS.Timeout } {
 	let entry = live.get(cwd);
@@ -378,6 +408,17 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
 					} catch {
 						filter = undefined;
 					}
+					// Belt and braces: jobs.json is hand-editable, so the start-time screen is
+					// not the only way a pattern can reach this runner. Never EXECUTE an
+					// explosive one - dropping updates is a degraded feature, a frozen pi is
+					// a dead session.
+					if (filter && looksExplosive(record.updateFilter)) {
+						if (!explosiveFilterWarned.has(record.id)) {
+							explosiveFilterWarned.add(record.id);
+							console.error(`[jobs] ${record.id}: update_filter looks explosive; matching disabled for this job`);
+						}
+						filter = undefined;
+					}
 					if (filter) {
 						for (const line of text.split(/\r?\n/)) {
 							if (!line.trim() || !filter.test(line)) continue;
@@ -503,6 +544,12 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
 							new RegExp(params.update_filter, "i");
 						} catch (err) {
 							return makeResult(`update_filter does not compile: ${clip(String(err), 120)}`, { action: "start", job: "", ok: false });
+						}
+						if (params.update_filter.length > MAX_FILTER_CHARS) {
+							return makeResult(`update_filter too long (${params.update_filter.length} > ${MAX_FILTER_CHARS} chars): a filter is a line matcher, not a program.`, { action: "start", job: "", ok: false });
+						}
+						if (looksExplosive(params.update_filter)) {
+							return makeResult(`update_filter refused: a quantified group inside a quantified group backtracks catastrophically ((a+)+, (.*)*), and one long output line would freeze the poller. Use literal alternatives like "DONE|FAIL|error".`, { action: "start", job: "", ok: false });
 						}
 					}
 					const id = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
