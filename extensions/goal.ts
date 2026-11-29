@@ -453,7 +453,7 @@ const GoalParams = Type.Object({
 const DiaryParams = Type.Object({
 	action: Type.Optional(
 		StringEnum(["write", "amend", "search"] as const, {
-			description: "What to do: write an entry (default), amend the newest matching entry in place (title = existing entry's exact/unique-substring title; omitted fields keep old values - use this to fix a just-written mistaken entry INSTEAD of writing a second correction entry), or search past entries (search also spans <day>.archived.md files - archived hits render as a marked section; 473).",
+			description: "What to do: write an entry (default), amend the newest matching entry in place (title = existing entry's exact/unique-substring title; newTitle = rename it; omitted fields keep old values - use this to fix a just-written mistaken entry INSTEAD of writing a second correction entry), or search past entries (search also spans <day>.archived.md files - archived hits render as a marked section; 473).",
 		}),
 	),
 	query: Type.Optional(
@@ -461,7 +461,15 @@ const DiaryParams = Type.Object({
 			description: 'Search term (action="search"): case-insensitive match over every field of every diary entry, newest first.',
 		}),
 	),
-	title: Type.Optional(Type.String({ description: "Short entry title (write), e.g. 'Fixed flaky watcher test'." })),
+	title: Type.Optional(Type.String({ description: "Short entry title (write); for action=\"amend\" it is the MATCHER (existing entry's exact or unique-substring title)." })),
+	// (608) Rename: `title` is the matcher for amend, so it can never also be the replacement -
+	// an amend just re-set the same title and a mistitled entry was permanent (only a second,
+	// correction entry could point at it). A separate field is the only honest way to retitle.
+	newTitle: Type.Optional(
+		Type.String({
+			description: 'action="amend" only: new title for the matched entry (`title` is the matcher). Fixes a mistitled entry in place without a correction entry.',
+		}),
+	),
 	what: Type.Optional(Type.String({ description: "What was done - concrete results, not process (write)." })),
 	how: Type.Optional(Type.String({ description: "How it was done - approach, key changes, commands run (write)." })),
 	why: Type.Optional(Type.String({ description: "Why this was the right thing - motivation and reasoning (write)." })),
@@ -3748,7 +3756,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			"Audits get kind=\"audit\" entries; decisions get kind=\"decision\" entries with the reasoning in `why`.",
 			"When you need past context (what was already tried/fixed/decided and why), search the diary first instead of re-deriving it.",
 			"Write diary entries ONLY through this tool - hand-editing the files bypasses validation and has silently corrupted entries before; if a file was ever hand-edited, run `/goal diary doctor` before relying on the corpus.",
-		],
+			"A mistitled entry is fixed with amend + `newTitle` (the `title` field is the matcher) - never write a correction entry for a title.",		],
 		parameters: DiaryParams,
 		executionMode: "sequential",
 		async execute(
@@ -3757,6 +3765,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				action?: "write" | "amend" | "search";
 				query?: string;
 				title?: string;
+				newTitle?: string;
 				what?: string;
 				how?: string;
 				why?: string;
@@ -3841,7 +3850,9 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					const keptFiles449: string[] = Array.isArray(params.files) ? (params.files as unknown[]).filter((f) => typeof f === "string").map((f) => clipField(scrubSecrets(f as string), 200)) : (old449.files ?? []);
 					const modEntry449: DiaryEntryFull = {
 						...old449,
-						title: params.title ? clipField(scrubSecrets(singleLine(String(params.title))), 200) : old449.title,
+						// (608) the title is replaced ONLY by newTitle: params.title is the matcher, and using it
+						// here made retitling impossible (it wrote the needle back over the title).
+						title: params.newTitle ? clipField(scrubSecrets(singleLine(String(params.newTitle))), 200) || old449.title : old449.title,
 						kind: params.kind ? clipField(scrubSecrets(singleLine(String(params.kind))), 40) : old449.kind,
 						what: params.what ? scrubSecrets(String(params.what)) : old449.what,
 						how: params.how ? scrubSecrets(String(params.how)) : old449.how,
@@ -3884,7 +3895,8 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					// Invalidate the caches the write path also invalidates (digest + parse):
 					diaryVersion++;
 					dayParseCache.clear();
-					return { content: [{ type: "text", text: `Amended entry \"${truncate(modEntry449.title, 80)}\" in ${day449} in place (provided fields replaced; unaffected entries byte-identical).` }], details: { title: modEntry449.title, file: day449, message: "amended" } satisfies DiaryDetails };
+					const retitled608 = modEntry449.title !== old449.title;
+					return { content: [{ type: "text", text: `Amended entry \"${truncate(modEntry449.title, 80)}\" in ${day449} in place (${retitled608 ? `retitled from \"${truncate(old449.title, 60)}\", ` : ""}provided fields replaced; unaffected entries byte-identical).` }], details: { title: modEntry449.title, file: day449, message: "amended" } satisfies DiaryDetails };
 						} catch { continue; }	// (451) unreadable/aliased day: skip
 					}
 				return { content: [{ type: "text", text: `No recent entry matches \"${truncate(needle449, 60)}\" (newest 3 day files searched).` }], details: { title: needle449, file: "", message: "no match" } satisfies DiaryDetails };

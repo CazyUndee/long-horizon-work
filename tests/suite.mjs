@@ -3741,6 +3741,53 @@ const sections = {
     }
   },
 
+  "diary retitle (cycle 608)": async (h) => {
+    // CAPABILITY 608: amend used `title` BOTH as the matcher and as the replacement, so the title
+    // could never change - an amend wrote the needle back over it. A mistitled entry was permanent;
+    // the only fix was a second correction entry (the double-noise pattern amend exists to prevent).
+    // Renames now go through a separate `newTitle`, and the matcher keeps its old meaning.
+    const dayFile = () => {
+      const dir = path.join(h.CWD, "goal-diary");
+      const n = fs.readdirSync(dir).filter((x) => /^\d{4}-\d{2}-\d{2}\.md$/.test(x)).sort().reverse()[0];
+      return { name: n, text: fs.readFileSync(path.join(dir, n), "utf8") };
+    };
+    const w = await h.tools.diary.execute("w", { action: "write", title: "Mistitld entri abuot cach", what: "body of work", how: "h", why: "y", kind: "work" });
+    assert(w.details?.message !== "suppressed", "entry written: " + JSON.stringify(w.details));
+    const before = dayFile();
+    assert(before.text.includes("Mistitld entri abuot cach"), "typo title on disk");
+
+    const a = await h.tools.diary.execute("a", { action: "amend", title: "Mistitld entri abuot cach", newTitle: "Mistitled entry about cache" });
+    assert(a.details?.message === "amended", "amend accepted: " + JSON.stringify(a.details));
+    assert(/retitled from/.test(a.content[0].text), "amend reports the rename: " + a.content[0].text.slice(0, 120));
+    const after = dayFile();
+    assert(after.text.includes("Mistitled entry about cache"), "new title on disk");
+    assert(!after.text.includes("Mistitld entri abuot cach"), "old title gone from disk");
+    assert(after.text.includes("body of work") && after.text.includes("- kind: work"), "other fields untouched by a retitle");
+    assert((after.text.match(/^## /gm) ?? []).length === (before.text.match(/^## /gm) ?? []).length, "no entry added or lost");
+
+    // search: the new title is findable, the old one is not (one entry, not two)
+    const snew = await h.tools.diary.execute("s", { action: "search", query: "Mistitled entry about cache" });
+    assert(snew.details?.message !== "no query" && /1 match\(es\)/.test(snew.content[0].text), "search finds the new title: " + snew.content[0].text.slice(0, 100));
+    const sold = await h.tools.diary.execute("s", { action: "search", query: "Mistitld entri" });
+    assert(/No diary entries match/.test(sold.content[0].text), "old title no longer matches");
+
+    // the matcher still works as a matcher: an amend without newTitle keeps the title
+    const b = await h.tools.diary.execute("b", { action: "amend", title: "Mistitled entry about cache", why: "sharper reason" });
+    assert(b.details?.message === "amended", "second amend accepted");
+    const third = dayFile();
+    assert(third.text.includes("Mistitled entry about cache") && third.text.includes("sharper reason"), "title kept, why replaced");
+
+    // rename by unique substring, and an empty newTitle is not a rename to ""
+    const c = await h.tools.diary.execute("c", { action: "amend", title: "entry about cache", newTitle: "   " });
+    assert(c.details?.message === "amended" && c.details?.title === "Mistitled entry about cache", "blank newTitle keeps the title: " + JSON.stringify(c.details));
+    assert(/## [0-9:]+ — Mistitled entry about cache/.test(dayFile().text), "blank newTitle kept the old title in the heading");
+
+    // the surfaces that cache the corpus must show the new title immediately
+    const dir = await h.commands.goal.handler("diary", h.fakeCtx);
+    const diaryOut = typeof dir === "string" ? dir : "";
+    if (diaryOut) assert(diaryOut.includes("Mistitled entry about cache"), "diary view shows the new title");
+    ok("retitle: title changes via newTitle, matcher semantics kept, search and views follow, one entry");
+  },
   "memory: orphan + ghost census in list (cycle 607)": async () => {
     // HARDENING 607: recoverDirectory heals divergences at SAVE time only, so between a
     // crash and the next save a fact file can sit on disk with no index row - read/delete
