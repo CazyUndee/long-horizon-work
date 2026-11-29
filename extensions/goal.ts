@@ -1836,6 +1836,70 @@ function readDaemonInfo(cwd: string): DaemonInfo | undefined {
 	}
 }
 
+function daemonLockPath(cwd: string): string {
+	return path.join(metaDir(cwd), "daemon.lock");
+}
+
+/** Read the lock without creating it. A torn or hand-edited file yields no pid. */
+function daemonLockHolder(cwd: string): { pid?: number } | undefined {
+	try {
+		const raw = readHead(daemonLockPath(cwd), 4096);
+		const o = JSON.parse(raw || "null") as { pid?: number } | null;
+		return o && typeof o.pid === "number" ? { pid: o.pid } : {};
+	} catch {
+		return undefined; // absent = no daemon has ever locked this workspace
+	}
+}
+
+/**
+ * Is a live daemon holding this workspace? A lock file alone is NOT proof: it is a plain
+ * file on shared disk, a hand-edited copy could name any pid, and Windows recycles pids
+ * after a crash. So the lock pid must be alive AND agree with the daemon.json record
+ * (which only an owner restart or the operator can write). Mismatch = stale: reclaimable.
+ */
+function liveDaemonPid(cwd: string): number | undefined {
+	const pid = daemonLockHolder(cwd)?.pid;
+	if (!pid || !Number.isInteger(pid) || pid < 4 || pid === process.pid) return undefined;
+	if (!processAlive(pid)) return undefined;
+	const info = readDaemonInfo(cwd);
+	if (!info || info.pid !== pid || info.status !== "running") return undefined;
+	return pid;
+}
+
+/**
+ * Acquire the singleton lock. openSync(path, 'wx') is an atomic exclusive create: the
+ * kernel serialises it, so two racing daemons cannot both win (a read-then-write check
+ * would leave exactly the TOCTOU window this exists to close). A stale lock (dead pid,
+ * or a pid the state record does not claim) is reclaimed once.
+ */
+function acquireDaemonLock(cwd: string, retry = true): { ok: true } | { ok: false; pid?: number; reason: string } {
+	const other = liveDaemonPid(cwd);
+	if (other) return { ok: false, pid: other, reason: "already running" };
+	const lockPath = daemonLockPath(cwd);
+	try {
+		const fd = fs.openSync(lockPath, "wx");
+		try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at: new Date().toISOString() })); } finally { fs.closeSync(fd); }
+		return { ok: true };
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code !== "EEXIST") return { ok: false, reason: code ?? String((err as Error)?.message) };
+		// Someone holds it: liveDaemonPid above already ruled the honest cases out, so this
+		// is a stale/foreign file. Reclaim exactly once, otherwise refuse rather than run two.
+		if (!retry) return { ok: false, reason: "lock held by an unidentifiable process" };
+		try { fs.unlinkSync(lockPath); } catch { /* another owner may have released it */ }
+		return acquireDaemonLock(cwd, false);
+	}
+}
+
+/** Release only our own lock: a newer daemon's lock must survive our exit. */
+function releaseDaemonLock(cwd: string): void {
+	try {
+		const pid = daemonLockHolder(cwd)?.pid;
+		if (pid !== undefined && pid !== process.pid) return;
+		fs.unlinkSync(daemonLockPath(cwd));
+	} catch { /* best-effort: a leftover lock is reclaimed by liveness on the next start */ }
+}
+
 function writeDaemonInfo(cwd: string, patch: Partial<DaemonInfo> & { pid?: number; operator?: boolean }): void {
 	try {
 		const existing = readDaemonInfo(cwd) ?? {
@@ -2021,6 +2085,14 @@ const DAEMON_HOLDER_SOURCE = [
 async function spawnDaemonChild(ctx: ExtensionContext, mandate: string, auditOnly: boolean): Promise<{ ok: boolean; message: string }> {
 	if (metaIsAliased(ctx.cwd)) {
 		return { ok: false, message: ".pi-goal is a symlink/junction - refusing to run a daemon against it" };
+	}
+	// Singleton (cycle 605): refuse before spawning. A second daemon would run the loop
+	// twice against the same workspace - duplicate cycles, duplicate diary entries,
+	// concurrent edits - and it resumes the SAME session id, so the session store is
+	// shared too. The child re-checks under an exclusive lock; this is the honest message.
+	const running = liveDaemonPid(ctx.cwd);
+	if (running) {
+		return { ok: false, message: `A goal daemon is already running (pid ${running}). /goal daemon stop first - one daemon per workspace, two would double every cycle.` };
 	}
 	const resolved = resolvePiCommand();
 	if (!resolved) {
@@ -3122,6 +3194,19 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		const daemonMandate = pi.getFlag("goal-daemon");
 		const daemonAudit = pi.getFlag("goal-daemon-audit") === true;
 		if (typeof daemonMandate === "string" && daemonMandate.trim()) {
+			// Singleton (cycle 605): exclusive-create lock, held for the process lifetime and
+			// reclaimed by PID liveness. Refuse (log only: a daemon has no UI) instead of
+			// running a second loop against the same diary/tasks/session.
+			const lock = acquireDaemonLock(ctx.cwd);
+			if (!lock.ok) {
+				try { process.stderr.write(`[goal-ext] daemon refused: ${lock.reason}${lock.pid ? ` (pid ${lock.pid})` : ""}` + String.fromCharCode(10)); } catch { /* no log sink */ }
+				return;
+			}
+			process.once("exit", () => releaseDaemonLock(ctx.cwd));
+			// Claim the state record BEFORE the (async, slower) start so a second spawn landing
+			// in this window sees lock+record agree. An owner restart (pid in the patch) is the
+			// documented bypass of the resurrection guard, so this is safe over a stopped record.
+			writeDaemonInfo(ctx.cwd, { pid: process.pid, status: "running", startedAt: new Date().toISOString() });
 			const { improve, mandate } = parseImproveMandate(daemonMandate);
 			if (!state) {
 				await startGoal(mandate, ctx, {
