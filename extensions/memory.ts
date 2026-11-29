@@ -272,6 +272,29 @@ function recoverDirectory(dir: string, entries: IndexEntry[]): void {
 		}
 	} catch { /* best effort */ }
 }
+/** Divergence census (hardening cycle 7): recoverDirectory heals at SAVE time only, so
+ * between a crash and the next save a fact file can exist with no index row - invisible
+ * to list/read/delete (search still finds it, which is worse: the fact looks present).
+ * Same gap in reverse: an index row whose file is gone reads as "(empty file)".
+ * This census is READ-ONLY and names both, so `list` - the surface an operator reaches
+ * for when something is missing - says what is wrong instead of under-reporting silently. */
+function divergenceCensus(dir: string, entries: IndexEntry[]): { orphans: string[]; ghosts: string[] } {
+	const orphans: string[] = [];
+	const ghosts: string[] = [];
+	try {
+		const known = new Set(entries.map((e) => e.slug));
+		const onDisk = new Set<string>();
+		for (const f of fs.readdirSync(dir)) {
+			if (!f.endsWith(".md") || f === INDEX_FILE) continue;
+			const slug = path.basename(f, ".md");
+			onDisk.add(slug);
+			if (!known.has(slug)) orphans.push(slug);
+		}
+		for (const e of entries) if (!onDisk.has(e.slug)) ghosts.push(e.slug);
+	} catch { /* unreadable dir: no census to report */ }
+	return { orphans, ghosts };
+}
+
 function writeIndex(entries: IndexEntry[]): void {
 	if (memoryDirIsAliased()) return; // alias guard: refuse victim writes
 	// Cross-process invariant: one index row per slug. Concurrent writers can both
@@ -389,6 +412,8 @@ export default function memoryExtension(pi: ExtensionAPI): void {
 			// ---- list ----
 			if (action === "list") {
 				const entries = readIndex();
+				const { orphans, ghosts } = divergenceCensus(dir, entries);
+				const few = (xs: string[]) => xs.slice(0, 5).join(", ") + (xs.length > 5 ? ` (+${xs.length - 5} more)` : "");
 				return {
 					content: [{
 						type: "text",
@@ -397,9 +422,15 @@ export default function memoryExtension(pi: ExtensionAPI): void {
 							: "Memory index is empty.") +
 							(readIndexDropped() > 0
 								? `\n\nWARNING: ${readIndexDropped()} index line(s) malformed and skipped - those facts are NOT addressable until the index line matches '- [title](slug) — summary' (spaced em dash). Fix the MEMORY.md line(s).`
+								: "") +
+							(orphans.length
+								? `\n\nWARNING: ${orphans.length} fact file(s) on disk with no index row (unaddressable by read/delete, absent from this list): ${few(orphans)}. The next save of any fact adopts them; if they are junk, delete the file.`
+								: "") +
+							(ghosts.length
+								? `\n\nWARNING: ${ghosts.length} index row(s) point at a file that is gone: ${few(ghosts)}. action "read" returns an empty body for those; action "delete" removes the row.`
 								: ""),
 					}],
-					details: { action, message: "listed" },
+					details: { action, message: "listed", orphans: orphans.length, ghosts: ghosts.length },
 				};
 			}
 
@@ -497,7 +528,7 @@ export default function memoryExtension(pi: ExtensionAPI): void {
 					}
 				} catch { /* dir unreadable */ }
 				return {
-					content: [{ type: "text", text: hits.length ? `Memory search "${String(query).slice(0, 60)} (of ${query.length})":\n${hits.join("\n")}` : `No memories match "${String(query).slice(0, 60)} (of ${query.length})".` }],
+					content: [{ type: "text", text: hits.length ? `Memory search "${String(query).slice(0, 60)}": ${hits.length} hit(s)\n${hits.join("\n")}` : `No memories match "${String(query).slice(0, 60)}".` }],
 					details: { action, message: "searched" },
 				};
 			}

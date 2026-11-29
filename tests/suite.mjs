@@ -2157,11 +2157,15 @@ const sections = {
     assert(st.extra.length === 0, "package tests dir holds files outside the mirror set: " + st.extra.join(", "));
     // The set must be a real closure, not a wish list: every file it names has to exist live.
     for (const f of MIRROR_FILES) assert(fs.existsSync(path.join(live, f)), "MIRROR_FILES names a missing live file: " + f);
-    // And the package must be runnable on its own: the dual-layout EXT has to resolve there.
-    const pkgExt = path.join(path.dirname(pkg), "extensions", "goal.ts");
-    assert(fs.existsSync(pkgExt), "package extension missing: " + pkgExt);
-    assert(contentHash(pkgExt) === contentHash(path.join(EXT_DIR, "goal.ts")), "package goal.ts is not the live goal.ts (sync it before publishing)");
-    ok("mirror: " + MIRROR_FILES.length + " files byte-identical, no extras, package goal.ts is live");
+    // And the package must be runnable on its own: the extensions it ships have to be the
+    // ones this tree tested. All five, not just goal.ts - a stale memory.ts ships the same
+    // lie (cycle 607: it was already one edit behind when this check gained the other four).
+    for (const ext of ["goal.ts", "memory.ts", "background-jobs.ts", "session-fleet.ts", "speed.ts"]) {
+      const pkgExt = path.join(path.dirname(pkg), "extensions", ext);
+      assert(fs.existsSync(pkgExt), "package extension missing: " + pkgExt);
+      assert(contentHash(pkgExt) === contentHash(path.join(EXT_DIR, ext)), "package " + ext + " is not the live file (copy it before publishing)");
+    }
+    ok("mirror: " + MIRROR_FILES.length + " files byte-identical, no extras, 5 extensions are live");
   },
   "export report artifact (cycle 606)": async (h) => {
     // Capability 606: every render surface lived in the TUI, so an operator away for a day
@@ -3737,6 +3741,62 @@ const sections = {
     }
   },
 
+  "memory: orphan + ghost census in list (cycle 607)": async () => {
+    // HARDENING 607: recoverDirectory heals divergences at SAVE time only, so between a
+    // crash and the next save a fact file can sit on disk with no index row - read/delete
+    // say "not found", list does not mention it, and search still finds it (the worst
+    // combination: it looks present). The reverse case reads as "(empty file)". list is
+    // where an operator looks when something is missing, so list now names both.
+    const h = await freshMemoryHarness();
+    const NL = String.fromCharCode(10);
+    const DASH = String.fromCharCode(8212);
+    try {
+      const memFile = (n) => path.join(h.memDir, n);
+      const read = (n) => { try { return fs.readFileSync(memFile(n), "utf8"); } catch { return null; } };
+      await h.tools.memory.execute("c", { action: "save", title: "Base", text: "base fact", type: "fact" });
+      let l = await h.tools.memory.execute("c", { action: "list" });
+      assert(l.content[0].text.includes("Base") && !l.content[0].text.includes("WARNING"), "clean index lists without warning");
+      assert(l.details.orphans === 0 && l.details.ghosts === 0, "clean census is zero: " + JSON.stringify(l.details) + " | " + l.content[0].text.slice(0, 120));
+
+      // crash residue: a fact file with no index row
+      fs.writeFileSync(memFile("crashed-fact.md"), "---" + NL + "title: Crashed fact" + NL + "type: lesson" + NL + "---" + NL + NL + "healing matters");
+      // hand-edit residue: an index row whose file never existed
+      fs.appendFileSync(memFile("MEMORY.md"), "- [Ghost row](ghost-row.md) " + DASH + " no file behind me" + NL);
+      l = await h.tools.memory.execute("c", { action: "list" });
+      const txt = l.content[0].text;
+      assert(txt.includes("crashed-fact") && /1 fact file\(s\) on disk with no index row/.test(txt), "orphan named in list: " + txt.slice(-160));
+      assert(txt.includes("ghost-row") && /1 index row\(s\) point at a file that is gone/.test(txt), "ghost row named in list");
+      assert(l.details.orphans === 1 && l.details.ghosts === 1, "census counts: " + JSON.stringify(l.details));
+      assert(!fs.readFileSync(memFile("MEMORY.md"), "utf8").includes("(crashed-fact.md)"), "list wrote nothing (read-only census)");
+      const r = await h.tools.memory.execute("c", { action: "read", title: "crashed fact" });
+      assert(r.details?.message === "not found", "orphan still unaddressable by read until adopted");
+
+      // search never lost it - the asymmetry the warning exists to explain
+      const sres = await h.tools.memory.execute("c", { action: "search", query: "healing" });
+      assert(/1 hit\(s\)/.test(sres.content[0].text), "search finds the orphan: " + sres.content[0].text.slice(0, 80));
+
+      // a save adopts the orphan; the ghost row survives until delete owns it
+      await h.tools.memory.execute("c", { action: "save", title: "Trigger", text: "t", type: "fact" });
+      l = await h.tools.memory.execute("c", { action: "list" });
+      assert(l.details.orphans === 0 && !/with no index row/.test(l.content[0].text), "save adopts the orphan");
+      assert(l.details.ghosts === 1, "ghost row survives a save");
+      const del = await h.tools.memory.execute("c", { action: "delete", title: "Ghost row" });
+      assert(del.details?.message === "deleted", "ghost row deletable by title");
+      l = await h.tools.memory.execute("c", { action: "list" });
+      assert(l.details.ghosts === 0 && !/file that is gone/.test(l.content[0].text), "delete clears the ghost row");
+
+      // search output is readable: a bare quoted query and a hit count, no "(of N)" splice
+      const sres2 = await h.tools.memory.execute("c", { action: "search", query: "base" });
+      assert(/^Memory search "base": 1 hit\(s\)/.test(sres2.content[0].text), "search line: " + sres2.content[0].text.slice(0, 60));
+      const none = await h.tools.memory.execute("c", { action: "search", query: "zzzz-nope" });
+      assert(none.content[0].text === 'No memories match "zzzz-nope".', "miss line: " + none.content[0].text);
+      ok("memory census: orphan + ghost each named by list, orphan adopted by save, ghost cleared by delete");
+    } finally {
+      h.restore();
+      try { fs.rmSync(h.CWD, { recursive: true, force: true }); } catch {}
+    }
+  },
+
   "memory: crash recovery + injection visibility": async () => {
     const h = await freshMemoryHarness();
     try {
@@ -3774,7 +3834,13 @@ const sections = {
 // Order-independence probe: run with --reverse to iterate sections backwards -
 // a green forward run only means something if order does not matter (proven 2026-11-16
 // after the h2-nested-harness sections landed; keep the flag exercised every few cycles).
-const entries = process.argv.includes("--reverse") ? Object.entries(sections).reverse() : Object.entries(sections);
+// Test ergonomics (cycle 607): --only=<substring> runs just the matching sections. Without it
+// every new gate costs a full 5-minute pass to see, which is exactly how a section gets
+// written and never watched fail. Order flags still apply to the filtered set.
+const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.slice("--only=".length);
+const selected = onlyArg ? Object.entries(sections).filter(([n]) => n.toLowerCase().includes(onlyArg.toLowerCase())) : Object.entries(sections);
+if (onlyArg && selected.length === 0) { console.error("--only=" + onlyArg + " matched no section"); process.exit(2); }
+const entries = process.argv.includes("--reverse") ? selected.reverse() : selected;
 // Perf (cycle 395): per-section wall-clock. Pure observability - verdicts unchanged. The
 // slowest-5 summary gives perf seats a split-by-section baseline without a cpu-prof dance,
 // and an accidental O(n^2) regression in one section becomes visible the run it lands.
