@@ -108,27 +108,133 @@ const MAX_FILTER_CHARS = 400;
 
 /**
  * Catastrophic-backtracking screen for user/model-supplied update_filter patterns
- * (pentest 2026-11-29). The filter is compiled once and run against EVERY line of a
- * job's output inside the 500ms poller - on the extension's own thread. A pattern such
- * as (a+)+b is exponential in the line length, so one 30-char noise line freezes pi
- * itself: no tool replies, no goal continuation, no stop (measured on this box:
- * /(a+)+b/i takes 0.95s on 22 chars, 2.2s on 26, 8.2s on 28 - roughly 4x per two
+ * (pentest 2026-11-29, hardened 613). The filter is compiled once and run against EVERY
+ * line of a job's output inside the 500ms poller - on the extension's own thread. A
+ * pattern such as (a+)+b is exponential in the line length, so one 30-char noise line
+ * freezes pi itself: no tool replies, no goal continuation, no stop (measured on this
+ * box: /(a+)+b/i takes 0.95s on 22 chars, 2.2s on 26, 8.2s on 28 - roughly 4x per two
  * chars, so a 40-char log line is effectively forever, and the poller re-runs it per
  * line per tick).
  *
- * Screen shape: a GROUP that already contains an unbounded quantifier, itself quantified
- * by an unbounded quantifier - (a+)+, (.*)*, (?:x*)+, ([0-9]{2,})+. Bounded repeats
- * ({2,10}) cannot blow up exponentially and stay allowed. Residual risk (documented, not
- * screened): overlapping ALTERNATION inside a quantified group, e.g. (a|aa)+, and
- * backreference bombs - rare in a log filter, and both need the pattern itself to be
- * adversarial rather than merely sloppy.
+ * Three shapes are screened. The first was here from the start; 613 closed the two that
+ * were previously documented as accepted risk:
+ *  1. a GROUP that already contains an unbounded quantifier, itself quantified by an
+ *     unbounded quantifier - (a+)+, (.*)*, (?:x*)+, ([0-9]{2,})+;
+ *  2. OVERLAPPING ALTERNATION inside a quantified group - (a|aa)+, (?:x|xx)*, (\d|\w)+,
+ *     ([a-z]|[a-c])+ - compared pairwise on the quantified group's top-level branches
+ *     (one branch a prefix of another, or one branch's charset a subset of another's);
+ *  3. BACKREFERENCE bombs - a backref plus a group holding an unbounded quantifier:
+ *     (a+), (a*)+. (\w)+ stays legal: it re-matches one identical character.
+ * Bounded repeats ({2,10}) cannot blow up exponentially and stay allowed, as do
+ * non-overlapping alternatives, optional groups and literal patterns.
+ * Residual risk (documented, NOT screened): overlap that is semantic rather than
+ * prefix/subset (two lookarounds, say), alternation nested deeper than the quantified
+ * group's own top level, and unicode property classes (\p{...}) in a subset compare.
+ * Those need a pattern written specifically to attack this screen.
  */
+/** The quantified group's alternatives, split on `|` at depth 0 (escapes and character
+ *  classes respected: `[a|b]` is one branch, `\|` is a literal). */
+function topLevelAlternatives(body: string): string[] {
+	const branches: string[] = [];
+	let depth = 0;
+	let inClass = false;
+	let cur = "";
+	for (let i = 0; i < body.length; i++) {
+		const ch = body[i]!;
+		if (ch === "\\") { cur += ch + (body[i + 1] ?? ""); i++; continue; }
+		if (inClass) { cur += ch; if (ch === "]") inClass = false; continue; }
+		if (ch === "[") { inClass = true; cur += ch; continue; }
+		if (ch === "(") depth++;
+		if (ch === ")") depth--;
+		if (ch === "|" && depth === 0) { branches.push(cur); cur = ""; continue; }
+		cur += ch;
+	}
+	branches.push(cur);
+	return branches;
+}
+
+/** Charset of a branch that is exactly ONE atom (literal, \d/\w/\s, or a small bracket
+ *  class), else undefined. It is what shows that \d is a subset of \w - a semantic
+ *  overlap a string prefix check cannot find. Negated classes are approximated over the
+ *  printable ASCII range, which is what a log filter compares against. */
+function singleAtomChars(branch: string): Set<string> | undefined {
+	const b = branch.trim();
+	if (!b) return undefined;
+	const CLASS: Record<string, string> = {
+		d: "0123456789",
+		w: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_",
+		s: " \t\n\r\f\v",
+	};
+	if (/^\\[dws]$/.test(b)) return new Set(CLASS[b[1]!]!.split(""));
+	if (/^[A-Za-z0-9_]$/.test(b)) return new Set([b]);
+	if (/^\\[^dws]$/.test(b) && b.length === 2) return new Set([b[1]!]);
+	const m = /^\[(\^?)([^\]]*)\]$/.exec(b);
+	if (!m) return undefined;
+	const set = new Set<string>();
+	const body = m[2] ?? "";
+	for (let i = 0; i < body.length; i++) {
+		if (body[i] === "\\") {
+			i++;
+			const c = body[i];
+			if (c && CLASS[c]) for (const ch of CLASS[c]!) set.add(ch);
+			else if (c) set.add(c);
+			continue;
+		}
+		if (body[i + 1] === "-" && body[i + 2] !== undefined) {
+			const lo = body[i]!.charCodeAt(0);
+			const hi = body[i + 2]!.charCodeAt(0);
+			for (let c = lo; c <= hi && c - lo < 256; c++) set.add(String.fromCharCode(c));
+			i += 2;
+			continue;
+		}
+		set.add(body[i]!);
+	}
+	if (m[1] !== "^") return set;
+	const out = new Set<string>();
+	for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_ \t-.") if (!set.has(ch)) out.add(ch);
+	return out;
+}
+
+/** Do two branches of a quantified group compete for the same input? Prefix relations
+ *  ((a|aa)) and charset subsets ((\d|\w)) are the two that make a repeat exponential;
+ *  equal branches and an EMPTY branch ((a|)) are degenerate cases of the same thing. */
+function branchesOverlap(x: string, y: string): boolean {
+	const X = x.trim();
+	const Y = y.trim();
+	if (!X || !Y) return true;
+	if (X === Y) return true;
+	if (X.startsWith(Y) || Y.startsWith(X)) return true;
+	const cx = singleAtomChars(X);
+	const cy = singleAtomChars(Y);
+	if (!cx || !cy) return false;
+	const subset = (a: Set<string>, b: Set<string>) => [...a].every((c) => b.has(c));
+	return subset(cx, cy) || subset(cy, cx);
+}
+
 function looksExplosive(pattern: string): boolean {
 	const atom = "(?:\\\\[\\s\\S]|[^()\\\\])*";
 	// Only OPEN-ENDED repeats count: {2,} is unbounded, {2,10} is bounded and cannot
 	// blow up exponentially (a bounded outer repeat over a bounded inner is linear work).
 	const unbounded = "(?:[+*]|\\{\\d+,\\})";
-	return new RegExp(`\\(${atom}${unbounded}${atom}\\)${unbounded}`).test(pattern);
+	if (new RegExp(`\\(${atom}${unbounded}${atom}\\)${unbounded}`).test(pattern)) return true;
+	// (2) backreference bombs: a backref AND a group holding an unbounded quantifier
+	// replays an unbounded match - (a+)\1, (a*)\1+. (\w)\1+ stays legal (one repeated
+	// identical character, linear), so the group's own quantifier is part of the test.
+	if (/\\[1-9]/.test(pattern) && new RegExp(`\\(${atom}${unbounded}${atom}\\)`).test(pattern)) return true;
+	// (3) overlapping alternatives inside a quantified group - (a|aa)+, (\d|\w)+, ([a-z]|[a-c])+
+	const quantifiedGroup = new RegExp(`\\((${atom})\\)${unbounded}`, "g");
+	for (const m of pattern.matchAll(quantifiedGroup)) {
+		// Group modifiers ((?:, ?<name>, ?=, ?!, ?<=, ?<!) are syntax, not branches.
+		const body = m[1]!.replace(/^\?(?::|<[A-Za-z0-9_$]*>|=|!|<=|<!)/, "");
+		const branches = topLevelAlternatives(body);
+		if (branches.length < 2) continue;
+		for (let i = 0; i < branches.length; i++) {
+			for (let j = i + 1; j < branches.length; j++) {
+				if (branchesOverlap(branches[i]!, branches[j]!)) return true;
+			}
+		}
+	}
+	return false;
 }
 
 /**

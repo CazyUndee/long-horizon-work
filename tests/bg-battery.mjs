@@ -221,6 +221,25 @@ console.log("\n[9] explosive update_filter refused (pentest 2026-11-29)");
 	// Every shape below is exponential; each must be refused AT THE DOOR, fast.
 	const h = await freshHarness();
 	const explosive = ["(a+)+b", "(.*)*", "(?:x*)+", "([0-9]{2,})+", "(\\w+)+$"];
+	// Hardening 613: the two shapes this screen used to document as accepted risk are
+	// screened now - overlapping ALTERNATION inside a quantified group and BACKREFERENCE
+	// bombs. Every pattern below is a real exponential/cubic case, not a style opinion.
+	const explosive613 = ["(a|aa)+", "(ab|a)+b", "(?:x|xx)*", "(\\w|\\w\\w)+", "(\\d|\\w)+",
+		"([a-z]|[a-c])+", "(a|)+", "(foo|foo)*", "(a+)\\1", "(\\w+)\\1", "(a*)\\1+",
+		"(?<n>a|aa)+", "(?:DONE|DONE)+"];
+	for (const pat of explosive613) {
+		const res = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: pat });
+		assert(res.details.ok === false, `613 explosive ${pat} refused`, res.content[0].text);
+		assert(/backtracks catastrophically/.test(res.content[0].text), `613 refusal names the reason for ${pat}`, res.content[0].text);
+	}
+	// And the screen must not become a blanket ban: these are ordinary log filters.
+	const legal613 = ["DONE|FAIL|error", "(?:foo|bar)+", "(aa|bb)+", "(a|b)+", "(a+){2,10}",
+		"ERROR|WARN(ING)?", "\\d{4}-\\d{2}-\\d{2}", "(DONE|FAIL)", "warn(ed)?:.*",
+		"(0|[1-9][0-9]*)", "^(ok|fail)", "(\\w)\\1+", "[0-9]+ms"];
+	for (const pat of legal613) {
+		const res = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: pat, on_finish: "notify" });
+		assert(res.details.ok === true, `613 legal ${pat} accepted`, res.content[0].text);
+	}
 	for (const pat of explosive) {
 		const t0 = Date.now();
 		const res = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: pat });
