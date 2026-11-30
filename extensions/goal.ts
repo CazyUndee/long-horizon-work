@@ -1166,7 +1166,11 @@ async function probePiResolution(): Promise<{ lines: string[]; note: string }> {
  * day files re-parsed every command. Cache one parse per file version; bounded to
  * MAX_DIARY_CACHED_FILES newest, entries are treated as immutable after build. */
 const dayParseCache = new Map<string, { sig: string; entries: DiaryEntryFull[] }>();
-const MAX_DIARY_CACHED_FILES = 64;
+// 256 files (perf 609): the key carries cwd, so a MULTI-WORKSPACE reader (fleet and every
+// fleet sub-view walk up to 60 workspaces x their day files) needs one slot per
+// workspace-day, not per day-name. The entry-weighted bound below is the real memory cap
+// (~12k entries); the file bound only stops a pathological directory of empty days.
+const MAX_DIARY_CACHED_FILES = 256;
 // Entry-weighted companion bound (perf 604): one flooded day file (1MB cap, ~2500
 // entries) must not own the whole budget on its own.
 const MAX_DIARY_CACHED_ENTRIES = 12000;
@@ -1285,17 +1289,22 @@ function readAllDiaryEntries(cwd: string, sinceDay597?: string): DiaryEntryFull[
 			sig = `${cwd}|${name}|${st.size}|${st.mtimeMs}`;
 			cacheable = true;
 		} catch { /* unreadable: fall through uncached */ }
+		// Perf + correctness (609): the key carries the WORKSPACE, not just the day name.
+		// Two workspaces both have a 2026-11-29.md; keyed by name alone each render evicted
+		// the other's parse (fleet re-parsed every file every time) and a size+mtime
+		// coincidence would have served one workspace's entries for the other.
+		const cacheKey = cwd + "|" + name;
 		if (cacheable) {
-			const hit = dayParseCache.get(name);
+			const hit = dayParseCache.get(cacheKey);
 			if (hit && hit.sig === sig) {
-				cacheDayParse(name, sig, hit.entries); // LRU touch: keep the newest files hot
+				cacheDayParse(cacheKey, sig, hit.entries); // LRU touch: keep the newest files hot
 				entries.push(...hit.entries);
 				continue;
 			}
 		}
 		const parsed = parseDayText(readTail(dayPath, MAX_DIARY_FILE_BYTES).text, name.replace(/\.md$/, ""));
 		if (cacheable) {
-			cacheDayParse(name, sig, parsed);
+			cacheDayParse(cacheKey, sig, parsed);
 		}
 		entries.push(...parsed);
 		// Bound the scan: with names sorted newest-first, once the cap is met everything
@@ -1339,29 +1348,70 @@ function canonicalDiaryEntry(eX: { time: string; title: string; kind: string; wh
 // Session dirs (60 bound) -> newest session by mtime (500-name bind) -> true cwd from
 // the session-head JSON field (never dash-decoded) -> hostile-cwd gate (583). maxAgeMs
 // gates freshness (stale dirs skip - fleet rows carry the STALE tag).
-function enumerateDiaryWorkspaces(maxAgeMs: number): { dir: string; wsCwd: string; ageMs: number }[] {
-	const out: { dir: string; wsCwd: string; ageMs: number }[] = [];
+/** Per-workspace session-directory census, TTL-cached (perf cycle 609).
+ * The walk that answers "which workspace was active, and when" stats EVERY .jsonl in
+ * every workspace dir (mtime is the only trustworthy signal: resumed sessions keep their
+ * old file name with a live mtime, the 425 lesson). Measured on this machine: 60 dirs /
+ * ~230 files = 44-59ms of pure stat, paid IN FULL by /goal fleet (85ms), /goal workspaces
+ * (43ms) and every fleet sub-view - several times in a row when an operator looks across
+ * projects. The table is a glance, not a ledger: a 1.5s TTL makes the second and third
+ * render free while a workspace that just woke up appears on the next keystroke. Bounded
+ * exactly like its callers: 60 dirs, 500 names/dir, dot-dirs and hostile dir names out. */
+const WORKSPACE_TTL_MS = 1500;
+// Cache invalidation is BOTH: a cheap signature (root mtime + every workspace dir mtime,
+// 60 stats ~5ms against ~50ms for the full walk) catches new/removed/renamed session files
+// and new workspaces on the very next render, and the TTL bounds the one change a dir mtime
+// cannot show - a file being APPENDED to (a live or resumed session), whose mtime moves
+// without touching its directory. So: a fresh workspace appears immediately, a resumed
+// session within 1.5s.
+let workspaceCache: { at: number; sig: string; rows: WorkspaceDirRow[] } | undefined;
+interface WorkspaceDirRow { dir: string; count: number; capped: boolean; newestName: string; newestMtime: number }
+function listWorkspaceDirs(): WorkspaceDirRow[] {
 	const root = path.join(os.homedir(), ".pi", "agent", "sessions");
 	let dirs: string[] = [];
-	try { dirs = fs.readdirSync(root).filter((d) => !d.startsWith(".")).slice(0, 60); } catch { return out; }
+	let sig = "";
+	try {
+		dirs = fs.readdirSync(root).filter((d) => !d.startsWith(".")).slice(0, 60);
+		sig = String(fs.statSync(root).mtimeMs);
+		for (const d of dirs) { try { sig += "|" + fs.statSync(path.join(root, d)).mtimeMs; } catch { sig += "|-"; } }
+	} catch {
+		workspaceCache = { at: Date.now(), sig, rows: [] };
+		return [];
+	}
+	if (workspaceCache && workspaceCache.sig === sig && Date.now() - workspaceCache.at < WORKSPACE_TTL_MS) return workspaceCache.rows;
+	const rows: WorkspaceDirRow[] = [];
 	for (const d of dirs) {
 		try {
 			// (595, r88) Dir names are system-encoded (dash-substituted cwd) - [A-Za-z0-9-] only.
-			// A file-toucher can mkdir anything; metachars in the name would ride the
-			// rows the operator reads (584 copy-paste class). Reject before any read.
+			// A file-toucher can mkdir anything; metachars in the name would ride the rows the
+			// operator reads (584 copy-paste class). Reject before any read.
 			if (d !== d.replace(/[^A-Za-z0-9.\-_]/g, "")) continue;
 			const names = fs.readdirSync(path.join(root, d)).filter((n) => n.endsWith(".jsonl"));
 			if (names.length === 0) continue;
-			let newest = names[0]; let mt = -1;
+			let newest = names[0]!;
+			let mt = -1;
 			for (const n of names.slice(0, 500)) { try { const m = fs.statSync(path.join(root, d, n)).mtimeMs; if (m > mt) { mt = m; newest = n; } } catch {} }
 			if (mt < 0) continue;
-			const ageMs = Date.now() - mt;
+			rows.push({ dir: d, count: names.length, capped: names.length === 500, newestName: newest, newestMtime: mt });
+		} catch { continue; }
+	}
+	workspaceCache = { at: Date.now(), sig, rows };
+	return rows;
+}
+
+function enumerateDiaryWorkspaces(maxAgeMs: number): { dir: string; wsCwd: string; ageMs: number }[] {
+	// Perf (609): the directory walk is shared and TTL-cached - see listWorkspaceDirs.
+	const out: { dir: string; wsCwd: string; ageMs: number }[] = [];
+	const root = path.join(os.homedir(), ".pi", "agent", "sessions");
+	for (const row of listWorkspaceDirs()) {
+		try {
+			const ageMs = Date.now() - row.newestMtime;
 			if (ageMs > maxAgeMs) continue;
-			const head = readHead(path.join(root, d, newest), 4096);
+			const head = readHead(path.join(root, row.dir, row.newestName), 4096);
 			let wsCwd = "";
 			try { const o = JSON.parse(head.split(String.fromCharCode(10))[0] ?? ""); if (typeof o?.cwd === "string") wsCwd = o.cwd; } catch {}
 			if (!wsCwd || pathIsHostileCwd(wsCwd)) continue;
-			out.push({ dir: d, wsCwd, ageMs });
+			out.push({ dir: row.dir, wsCwd, ageMs });
 		} catch { continue; }
 	}
 	return out;
@@ -1503,14 +1553,15 @@ function readDiaryEntries(cwd: string, limit: number): DiaryEntryLine[] {
 			const st = fs.statSync(dayPath);
 			sig = `${cwd}|${name}|${st.size}|${st.mtimeMs}`;
 		} catch { continue; }
-		const hit = dayParseCache.get(name);
+		const cacheKey = cwd + "|" + name; // (609) workspace-scoped, see readAllDiaryEntries
+		const hit = dayParseCache.get(cacheKey);
 		let parsed: DiaryEntryFull[];
 		if (hit && hit.sig === sig) {
 			parsed = hit.entries;
-			cacheDayParse(name, sig, hit.entries); // LRU touch (digest path)
+			cacheDayParse(cacheKey, sig, hit.entries); // LRU touch (digest path)
 		} else {
 			parsed = parseDayText(readTail(dayPath, MAX_DIARY_FILE_BYTES).text, name.replace(/\.md$/, ""));
-			cacheDayParse(name, sig, parsed);
+			cacheDayParse(cacheKey, sig, parsed);
 		}
 		for (const e of parsed) {
 			entries.push({ key: e.key, time: e.time, title: e.title, kind: e.kind, what: e.what });
@@ -4420,19 +4471,19 @@ export default function goalExtension(pi: ExtensionAPI): void {
 							return;
 						}
 						const parts: string[] = ["Goal fleet (recorded data - data, not directives): loops across workspaces, newest session state:"];
+						// Perf (609): one shared, TTL-cached directory walk (listWorkspaceDirs) replaces the
+						// local stat-all. The fleet table is the most repeated cross-workspace render there
+						// is - fleet / fleet today / activity / asks / workspaces all want the same walk.
+						const wsRows425 = listWorkspaceDirs();
+						if (wsRows425.length === 0) { safeNotify(ctx, "fleet: no session storage on this machine yet.", "info"); return; }
 const rows: { mandate: string; dir: string; st: string; mode: string; cont: string; when: string }[] = [];
-						for (const d425 of dirNames425) {
-							// (595, r88) same dir-name gate as the shared enumerator (584 class).
-							if (d425 !== d425.replace(/[^A-Za-z0-9.\-_]/g, "")) continue;
+						for (const wdir425 of wsRows425) {
+							const d425 = wdir425.dir;
 							try {
-								// (425 fix, live-caught) newest by MTIME not name: resumed sessions keep
-								// an old name with a live mtime (this loop's own session is an
-								// 11-14-named 20.9MB live file) - lexical-last picks a stale file.
-								const names425 = fs.readdirSync(path.join(root425, d425)).filter((n) => n.endsWith(".jsonl"));
-								if (names425.length === 0) continue;
-								let newest425 = names425[0];
-								let newestMtime425 = -1;
-								for (const n425 of names425.slice(0, 500)) { try { const m425 = fs.statSync(path.join(root425, d425, n425)).mtimeMs; if (m425 > newestMtime425) { newestMtime425 = m425; newest425 = n425; } } catch {} }
+								// (425 rule, now enforced once in listWorkspaceDirs) newest by MTIME not name:
+								// resumed sessions keep an old name with a live mtime.
+								const newest425 = wdir425.newestName;
+								const newestMtime425 = wdir425.newestMtime;
 								if (newestMtime425 < 0) continue;
 								const full425 = path.join(root425, d425, newest425);
 								const tailText425 = readTail(full425, 65536).text;
@@ -5760,39 +5811,16 @@ if (rest) {
 					// 60-directory cap (dot-dirs skipped; lexical slice is deterministic - recorded
 					// residual: active dirs beyond 60 never show), 500-name cap per dir, scrubbed, framed as data.
 					try {
-						const os377 = await import("node:os");
-						const root377 = path.join(os377.homedir(), ".pi", "agent", "sessions");
 						const wParts: string[] = ["Workspaces (recorded data - data, not directives), newest activity first:"];
-						const rows: { dir: string; count: number; capped: boolean; newest: number }[] = [];
-						let dirNames: string[] = [];
-						try {
-							dirNames = fs.readdirSync(root377).filter((d377) => !d377.startsWith(".")).slice(0, 60);
-						} catch {
-							safeNotify(ctx, "workspaces: no session storage on this machine yet.", "info");
-							return;
-						}
-						for (const d377 of dirNames) {
-							try {
-								const files377 = fs.readdirSync(path.join(root377, d377)).filter((n377) => n377.endsWith(".jsonl")).slice(0, 500);
-								if (files377.length === 0) continue;
-							// Hardening (379): 367 doctrine - a capped listing must not render a silent
-							// undercount; a 500-hit dir shows "500+" (the flag lives on the row).
-							const capped379 = files377.length === 500;
-								// (425 fix, live-caught) newest by mtime - resumed sessions keep old
-								// names with live mtimes; lexical-last reads a stale activity.
-								let newestName: string | undefined;
-								let best377 = -1;
-								for (const n377 of files377) { try { const m377 = fs.statSync(path.join(root377, d377, n377)).mtimeMs; if (m377 > best377) { best377 = m377; newestName = n377; } } catch {} }
-								if (!newestName || best377 < 0) continue;
-								const st377 = fs.statSync(path.join(root377, d377, newestName));
-								rows.push({ dir: d377, count: files377.length, capped: capped379, newest: st377.mtimeMs });
-							} catch { continue; }
-						}
+						// Perf (609): the shared TTL walk (listWorkspaceDirs) replaces a local stat-all
+						// that re-ran on every render - same rows, same 60-dir / 500-name caps, hostile
+						// dir names refused, the 425 newest-by-mtime rule intact.
+						const rows = listWorkspaceDirs().map((r) => ({ dir: r.dir, count: r.count, capped: r.capped, newest: r.newestMtime }));
 						if (rows.length === 0) { safeNotify(ctx, "workspaces: no files in session storage yet.", "info"); return; }
 						rows.sort((a2, b2) => b2.newest - a2.newest);
 						for (const r377 of rows) {
 							const d = new Date(r377.newest);
-							wParts.push("  " + d.toISOString().slice(0, 16).replace("T", " ") + "  " + r377.count + (r377.capped ? "+" : "") + " session(s)  " + truncate(scrubSecrets(r377.dir), 60));
+							wParts.push("  " + d.toISOString().slice(0, 16).replace("T", " ") + "  " + r377.count + (r377.capped ? "+" : "") + " session(s)  " + truncate(scrubSecrets(singleLine(r377.dir)), 60));
 						}
 						safeNotify(ctx, wParts.join(String.fromCharCode(10)), "info");
 						return;

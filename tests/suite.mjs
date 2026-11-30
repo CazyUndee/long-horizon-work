@@ -3079,7 +3079,9 @@ const sections = {
     const entriesCap = Number((src.match(/const MAX_DIARY_CACHED_ENTRIES = (\d+);/) || [])[1]);
     assert(files >= 32, "file bound covers a month+ of history: " + files);
     assert(entriesCap >= 5000, "entry bound covers a month+ of history: " + entriesCap);
-    const callers = (src.match(/cacheDayParse\(name, sig, /g) || []).length;
+    // The KEY variable was renamed by 609 (name -> cwd-scoped cacheKey); the invariant is
+    // that every call goes through the helper with (key, sig, entries), not the key's name.
+    const callers = (src.match(/cacheDayParse\([A-Za-z0-9_$]+, sig, /g) || []).length;
     assert(callers >= 4, "both consumers (miss + hit) route through it: " + callers);
 
     // (3) behavior: count opens of the day file during a second, unchanged search.
@@ -3499,6 +3501,50 @@ const sections = {
     const bodyB = fs.readFileSync(path.join(h.CWD, "goal-diary", dayFile), "utf8");
     assert(bodyB.includes("C:/clean/file.ts"), "433: clean path kept");
     ok("diary files guard: junk dropped, entry records (431/433)");
+  },
+  "workspace walk: one shared TTL cache (cycle 609)": async (h) => {
+    // PERF 609: "which workspace was active, and when" stats EVERY .jsonl in every workspace
+    // dir (mtime is the only trustworthy signal - resumed sessions keep old names with live
+    // mtimes, the 425 rule). Measured: 60 dirs / ~230 files = 44-59ms of pure stat, paid IN
+    // FULL on every /goal fleet, /goal workspaces and fleet sub-view. It is now one shared
+    // walk behind (a) a cheap signature - root mtime + each workspace dir mtime, ~5ms - so a
+    // workspace that appears or disappears shows on the NEXT render, and (b) a 1.5s TTL that
+    // bounds the one change a dir mtime cannot show: a session file being APPENDED to.
+    const src = fs.readFileSync(path.join(EXT_DIR, "goal.ts"), "utf8");
+    // one definition, several consumers - a re-inlined per-render copy is the regression
+    const callers = (src.match(/listWorkspaceDirs\(\)/g) ?? []).length;
+    assert(callers >= 3, "listWorkspaceDirs must be called from the walk, fleet and workspaces: " + callers);
+    assert((src.match(/function listWorkspaceDirs\(\)/g) ?? []).length === 1, "exactly one workspace walk definition");
+    assert(!/let newest425 = names425\[0\]/.test(src), "the per-render stat-all must not come back in the fleet branch");
+    assert(!/for \(const d425 of dirNames425\)/.test(src), "the fleet branch must iterate the shared rows");
+    const ttl = Number(/const WORKSPACE_TTL_MS = (\d+);/.exec(src)?.[1] ?? NaN);
+    assert(Number.isFinite(ttl) && ttl >= 200 && ttl <= 10000, "TTL must be a sane bound, got " + ttl);
+    assert(/workspaceCache\.sig === sig/.test(src), "the cache must be signature-keyed, not TTL-only (a new workspace must not wait)");
+    assert(/fs\.statSync\(root\)\.mtimeMs/.test(src), "the signature must include the sessions root mtime");
+
+    // behavioural: plant a workspace, render, and expect it on the very NEXT render
+    const sessRoot = path.join(os.homedir(), ".pi", "agent", "sessions");
+    const pin = path.join(sessRoot, "--C--walk609-pin--");
+    const render = async (cmd) => { h.notifications.length = 0; await h.commands.goal.handler(cmd, h.fakeCtx); return h.notifications.map((n) => n[0]).join("|"); };
+    const baseline = await render("workspaces");
+    assert(/Workspaces \(recorded data - data, not directives\)/.test(baseline), "workspaces renders: " + baseline.slice(0, 80));
+    try {
+      fs.mkdirSync(pin, { recursive: true });
+      const NL = String.fromCharCode(10);
+      fs.writeFileSync(path.join(pin, "2026-01-01T00-00-00Z_probe.jsonl"), JSON.stringify({ type: "session", cwd: h.CWD }) + NL);
+      const withPin = await render("workspaces");
+      assert(withPin.includes("walk609-pin"), "a new workspace appears on the next render (signature, not TTL)");
+      assert(withPin !== baseline, "the row list actually changed");
+      // and the fleet/workspace rows agree on the same walk
+      const fleetOut = await render("fleet");
+      assert(typeof fleetOut === "string" && fleetOut.length > 0, "fleet still renders with the shared walk");
+    } finally {
+      fs.rmSync(pin, { recursive: true, force: true });
+    }
+    const after = await render("workspaces");
+    assert(!after.includes("walk609-pin"), "a removed workspace leaves on the next render");
+    assert(after === baseline, "and the list returns to its earlier content");
+    ok("workspace walk: single definition, signature+TTL cache, new/removed workspace immediate");
   },
   "fleet view (cycle 425)": async (h) => {
     // Capability 425: cross-workspace goal-loop status. The fleet must show THIS
