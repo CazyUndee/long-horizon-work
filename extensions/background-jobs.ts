@@ -65,8 +65,6 @@ const MAX_JOBS = 32;
 const MAX_JOBS_FILE_BYTES = 256 * 1024;
 /** Poll interval for exit detection + update matching. */
 const POLL_MS = 500;
-/** Longest a finished job's record is kept before pruning. */
-const RETAIN_MS = 24 * 60 * 60_000;
 /** Max pending wait-deliveries queued (older dropped, with a note). */
 const MAX_PENDING = 16;
 

@@ -2243,6 +2243,50 @@ const sections = {
     }
     ok("export: state+inbox+diary artifact, scrubbed, unique name, json, link-refused");
   },
+  "no dead top-level declarations (cycle 612)": async (h) => {
+    // CODE QUALITY 612. Three dead top-level declarations were sitting in the extensions, and
+    // one of them was worse than dead weight: DIARY_DIGEST_ENTRIES documented "how many diary
+    // entries the system-prompt digest carries" while the code used only a char budget, so a
+    // reader tuning the digest changed nothing. RETAIN_MS documented a 24h job-retention policy
+    // that was never applied (pruning is by MAX_JOBS), and entryTime() was orphaned by H577.
+    // This gate makes the whole class visible: every top-level function/const in the shipped
+    // extensions must be referenced somewhere in the extension or in the tests (a constant a
+    // test pins counts as used, which is deliberate - it keeps the gate from pushing a rename).
+    // Comments are stripped before the scan (both sides): a name mentioned only in prose is
+    // NOT a use - otherwise this gate's own comment mentioning entryTime()/RETAIN_MS keeps
+    // exactly the dead declarations it exists to catch alive (found while proving the teeth).
+    const stripComments = (t) => t.split(String.fromCharCode(10))
+      .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+      .join(String.fromCharCode(10));
+    const EXTS = ["goal.ts", "memory.ts", "background-jobs.ts", "session-fleet.ts", "speed.ts"];
+    // `default` is the extension entry point: referenced by pi, not by this file.
+    const ALLOW = new Set(["default"]);
+    const dead = [];
+    for (const ext of EXTS) {
+      const src = stripComments(fs.readFileSync(path.join(EXT_DIR, ext), "utf8"));
+      const decl = /^(?:export )?(?:async )?function ([A-Za-z0-9_$]+)|^(?:export )?const ([A-Za-z0-9_$]+)\s*[:=]/gm;
+      for (const m of src.matchAll(decl)) {
+        const name = m[1] ?? m[2];
+        if (!name || ALLOW.has(name)) continue;
+        // Word-ish boundary WITHOUT a backslash-b: that escape keeps getting eaten by heredoc
+        // layers, and a name is "used" when it appears as a standalone token.
+        // and a name is "used" when it appears as a standalone token.
+        const token = new RegExp("(^|[^A-Za-z0-9_$])" + name + "([^A-Za-z0-9_$]|$)", "g");
+        const uses = (src.match(token) ?? []).length;
+        if (uses > 1) continue;
+        // (no test-source escape hatch: a name only a test mentions is still dead in
+        // the shipped file - proved by the teeth run, where the old DIARY_DIGEST_ENTRIES
+        // declaration survived this gate purely because the gate's own regex named it)
+        dead.push(ext + ":" + name);
+      }
+    }
+    assert(dead.length === 0, "dead top-level declarations (delete them, or wire the policy they document): " + dead.join(", "));
+    // The specific stale-doc fix, pinned: the digest entry bound is ENFORCED now, not just named.
+    const goalSrc = fs.readFileSync(path.join(EXT_DIR, "goal.ts"), "utf8");
+    assert(/if \(lines\.length >= DIARY_DIGEST_ENTRIES \|\| chars \+ line\.length > DIARY_DIGEST_MAX_CHARS\) break;/.test(goalSrc),
+      "the digest must enforce the entry count it documents");
+    ok("dead code: no unreferenced top-level declarations in 5 extensions; digest count wired");
+  },
   "fleet search: cross-workspace diary query (cycle 611)": async (h) => {
     // CAPABILITY 611. The diary corpus is per workspace and search is workspace-scoped, so an
     // operator running loops in several projects had no way to ask "which workspace did I

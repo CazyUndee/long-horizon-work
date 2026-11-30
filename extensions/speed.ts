@@ -1,16 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-function entryTime(entry: any): number | undefined {
-	if (entry?.type === "message" && typeof entry.message?.timestamp === "number") {
-		return entry.message.timestamp;
-	}
-	if (typeof entry?.timestamp === "string") {
-		const parsed = Date.parse(entry.timestamp);
-		return Number.isFinite(parsed) ? parsed : undefined;
-	}
-	return undefined;
-}
-
 function outputTokens(message: any): number {
 	// H577: hostile session entries can carry throwing getters/proxies in usage; one bad
 	// entry must be skipped like any other malformed shape, never crash the whole scan.

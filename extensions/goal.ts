@@ -1650,7 +1650,7 @@ function diaryDigest(cwd: string): { lines: string[]; total: number } {
 	const key = `${cwd}|${names.join(",")}|${dirMtime}|${newestMtime}|${diaryVersion}`;
 	if (digestCache && digestCache.key === key) return digestCache;
 
-	// Perf (cycle 279): the digest needs the newest ~14 ENTRIES but the unified parse
+	// Perf (cycle 279): the digest needs only the newest DIARY_DIGEST_ENTRIES entries, but the unified parse
 	// re-parsed the ENTIRE newest day file (280KB / 130+ entries; the daemon topology
 	// pays this on EVERY diary write = every turn). Tail-slice instead: parse only the
 	// last DIGEST_TAIL_BYTES of each of the 4 newest files (entries are chronological,
@@ -1695,7 +1695,11 @@ function diaryDigest(cwd: string): { lines: string[]; total: number } {
 	let chars = 0;
 	for (const entry of entries) {
 		const line = `- ${entry.time} [${entry.kind}] ${truncate(entry.title, 90)}${entry.what ? ` — ${truncate(entry.what, 110)}` : ""}`;
-		if (chars + line.length > DIARY_DIGEST_MAX_CHARS) break;
+		// Two bounds, both real: the char budget keeps the prompt section small, the entry
+		// count keeps a wall of one-line entries from crowding out everything else. The
+		// count was documented by DIARY_DIGEST_ENTRIES but never enforced (dead constant,
+		// quality 612) - the stale-doc class the quality gate now catches.
+		if (lines.length >= DIARY_DIGEST_ENTRIES || chars + line.length > DIARY_DIGEST_MAX_CHARS) break;
 		chars += line.length + 1;
 		lines.push(line);
 	}
