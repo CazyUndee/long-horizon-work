@@ -2243,6 +2243,92 @@ const sections = {
     }
     ok("export: state+inbox+diary artifact, scrubbed, unique name, json, link-refused");
   },
+  "daemon stop: stale lock cleared, recycled pid spared (cycle 610)": async (h) => {
+    // RELIABILITY 610: two defects, both on the SAME operator promise.
+    // (1) /goal daemon stop said "No running daemon to stop" and returned WITHOUT clearing a
+    //     stale .pi-goal/daemon.lock - while /goal daemon status (606) and spawnDaemonChild
+    //     both tell the operator this very command is the cure. The workspace stayed blocked.
+    // (2) with a live pid in the record it killed that pid unconditionally. Windows recycles
+    //     pids: a crashed daemon's pid can belong to an unrelated process, and killing that is
+    //     data loss in someone else's app. The heartbeat is the proof a daemon is still there.
+    const meta = path.join(h.CWD, ".pi-goal");
+    fs.mkdirSync(meta, { recursive: true });
+    const lockPath = path.join(meta, "daemon.lock");
+    const infoPath = path.join(meta, "daemon.json");
+    const { spawn } = await import("node:child_process");
+    const notes = [];
+    const ctx = { ...h.fakeCtx, ui: { ...h.fakeCtx.ui, notify: (m) => notes.push(String(m)) } };
+    const say = async (cmd) => { notes.length = 0; await h.commands.goal.handler(cmd, ctx); return notes.join(" | "); };
+    const alive = async (pid, ms = 2500) => {
+      const end = Date.now() + ms;
+      while (Date.now() < end) { try { process.kill(pid, 0); } catch { return false; } await new Promise((r) => setTimeout(r, 50)); }
+      try { process.kill(pid, 0); return true; } catch { return false; }
+    };
+    const sleeperOf = () => spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)"], { stdio: "ignore" });
+    const writeRecord = (pid, status, beatAgoMs) => fs.writeFileSync(infoPath, JSON.stringify({
+      pid, mandate: "m", auditOnly: false, startedAt: new Date().toISOString(), status, iterations: 0,
+      lastBeat: new Date(Date.now() - beatAgoMs).toISOString(),
+    }, null, 2));
+
+    // (1) stale lock, dead owner, record already terminal -> the lock must GO.
+    // The pid is a number no process can hold: a freshly exited child is NOT a usable
+    // "dead pid" here - Windows keeps the handle open for a moment, so processAlive(pid)
+    // (an OpenProcess probe) still says alive and the test would take the kill path
+    // (found the hard way: the first version of this gate killed a corpse and passed the
+    // wrong assertion). Same reason the 605 gate waits 300ms before trusting a dead pid.
+    const dead = 4_000_003;
+    writeRecord(dead, "stopped", 60_000);
+    fs.writeFileSync(lockPath, JSON.stringify({ pid: dead, at: new Date().toISOString() }));
+    const out1 = await say("daemon stop");
+    assert(!fs.existsSync(lockPath), "stop clears a stale lock (dead pid): " + out1);
+    assert(/cleared a stale lock \(pid \d+ is gone\)/.test(out1), "and says which pid it cleared: " + out1.slice(0, 140));
+    assert(/can be started again/.test(out1), "and says the workspace is startable");
+
+    // (2) a RECYCLED pid: record says running with a live pid, but the heartbeat is an hour old
+    const stranger = sleeperOf();
+    try {
+      writeRecord(stranger.pid, "running", 60 * 60_000);
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: stranger.pid, at: new Date().toISOString() }));
+      const out2 = await say("daemon stop");
+      assert(await alive(stranger.pid, 1200), "stop must NOT kill a pid whose heartbeat is stale: " + out2.slice(0, 160));
+      assert(/Not killing pid \d+/.test(out2) && /heartbeat/.test(out2) && /--force/.test(out2), "and explains why + the override: " + out2.slice(0, 200));
+      const rec = JSON.parse(fs.readFileSync(infoPath, "utf8"));
+      assert(rec.status === "stopped", "record retired to stopped, got " + rec.status);
+      // the record no longer says running, so the workspace is no longer claimed by that pid
+      const st = await say("daemon status");
+      assert(!/running \(beat/.test(st) && /stale record|not running|stopped/i.test(st), "status agrees the daemon is gone: " + st.slice(0, 160));
+
+      // (3) --force is the operator's override and still kills the named pid
+      writeRecord(stranger.pid, "running", 60 * 60_000);
+      const out3 = await say("daemon stop --force");
+      assert(await alive(stranger.pid, 3000) === false, "stop --force does kill the named pid: " + out3.slice(0, 140));
+      assert(/Daemon stopped \(pid \d+\)/.test(out3), "and reports the stop: " + out3.slice(0, 140));
+    } finally {
+      try { process.kill(stranger.pid); } catch {}
+    }
+
+    // (4) a FRESH heartbeat is proof of a live daemon: kill it (the honest path still works)
+    const liveDaemon = sleeperOf();
+    try {
+      writeRecord(liveDaemon.pid, "running", 1000);
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: liveDaemon.pid, at: new Date().toISOString() }));
+      const out4 = await say("daemon stop");
+      assert(await alive(liveDaemon.pid, 3000) === false, "a beating daemon is killed: " + out4.slice(0, 140));
+      // A real daemon releases the lock from its exit hook (605). The stand-in here dies
+      // without one, so what must hold is that any leftover lock is RECLAIMABLE (its pid is
+      // dead) rather than silently blocking the next start.
+      if (fs.existsSync(lockPath)) {
+        const leftover = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+        assert(leftover.pid === liveDaemon.pid, "leftover lock names the killed daemon: " + JSON.stringify(leftover));
+        let stillThere = false;
+        try { process.kill(leftover.pid, 0); stillThere = true; } catch {}
+        assert(!stillThere, "and its pid is dead, so the next start reclaims it");
+      }
+    } finally {
+      try { process.kill(liveDaemon.pid); } catch {}
+    }
+    ok("daemon stop: stale lock cleared, recycled pid spared, --force overrides, live daemon still stopped");
+  },
   "daemon singleton lock (cycle 605)": async (h) => {
     // Reliability 605: two `--goal-daemon` processes could run against one workspace at
     // once (and they resume the SAME session id). Both ran the loop: duplicate cycles,
@@ -2296,19 +2382,32 @@ const sections = {
     // Poll for lock AND record together: the child writes the lock first and the record a
     // few hundred microseconds later (same synchronous tick), so a lock-only poll races the
     // record read and fails under load (observed in --reverse).
+    //
+    // Reliability 610: this poll flaked ONCE in a full-suite run with "out= err=" - the child
+    // had not finished booting jiti + the 336KB extension inside the old 20s window, and the
+    // failure carried no evidence to tell that apart from a real refusal or a crash. Now the
+    // window is 45s (boot is a 1.5-3s idle cost, 10s+ on a loaded box), an early exit fails
+    // IMMEDIATELY with the exit code, and a timeout prints what the child said plus where the
+    // lock/record actually stand - a test that cannot explain itself costs a debugging cycle.
+    let workerExit = null;
+    exited.then((code, signal) => { workerExit = { code, signal }; });
     const held = await (async () => {
-      const deadline = Date.now() + 20000;
+      const deadline = Date.now() + 45000;
       while (Date.now() < deadline) {
         try {
           const o = JSON.parse(fs.readFileSync(lockPath, "utf8"));
           const rec = JSON.parse(fs.readFileSync(infoPath, "utf8"));
           if (o.pid === worker.pid && rec.pid === worker.pid) return o;
         } catch { /* not yet written */ }
+        if (workerExit) return undefined; // exited without ever holding: evidence below
         await new Promise((r) => setTimeout(r, 50));
       }
       return undefined;
     })();
-    assert(held !== undefined, "stale lock taken over by the daemon child: out=" + out.slice(-120) + " err=" + errOut.slice(-200));
+    const lockNow = (() => { try { return fs.readFileSync(lockPath, "utf8").slice(0, 120); } catch { return "<none>"; } })();
+    assert(held !== undefined,
+      "stale lock taken over by the daemon child: exit=" + JSON.stringify(workerExit) +
+      " out=" + out.slice(-160) + " err=" + errOut.slice(-240) + " lock=" + lockNow);
     assert(JSON.parse(fs.readFileSync(infoPath, "utf8")).pid === worker.pid, "takeover claimed the state record before starting");
     await exited;
     assert(!fs.existsSync(lockPath), "lock released on daemon exit (a leftover would strand the workspace)");

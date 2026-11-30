@@ -1950,6 +1950,16 @@ function acquireDaemonLock(cwd: string, retry = true): { ok: true } | { ok: fals
 	}
 }
 
+/** Clear a lock whose owner is provably gone (reliability 610). The lock is what blocks a
+ * restart, so "the daemon is stale" and "you can start a new one" have to be the same state.
+ * A lock naming a LIVE pid is never unlinked here - that pid may be the daemon or a recycled
+ * one, and only the caller (which can read the heartbeat) gets to decide that. Cleared pid. */
+function clearStaleDaemonLock(cwd: string): number | undefined {
+	const pid = daemonLockHolder(cwd)?.pid;
+	if (pid !== undefined && (processAlive(pid) || pid === process.pid)) return undefined;
+	try { fs.unlinkSync(daemonLockPath(cwd)); return pid; } catch { return undefined; }
+}
+
 /** Release only our own lock: a newer daemon's lock must survive our exit. */
 function releaseDaemonLock(cwd: string): void {
 	try {
@@ -2901,15 +2911,23 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		// A dead pid with a live-looking record used to render "not running (pid N) · running",
 		// which reads as a contradiction in every artifact (/goal export carries this line).
 		// Name the condition and the cure instead; the recorded status is preserved as data.
+		// (610) A live pid is not a live DAEMON: pids are recycled, and /goal daemon stop retires
+		// the record precisely because the pid outlived the daemon. Only a record that still
+		// claims to be running/starting may render as running - "running (beat ...) · stopped"
+		// was the same contradiction the dead-pid case had.
+		const recorded = singleLine(String(info.status ?? "?"));
+		const claimsLive = recorded === "running" || recorded === "starting";
 		const health = !alive
-			? `stale record (status ${singleLine(String(info.status ?? "?"))}, pid ${info.pid} dead) - /goal daemon stop clears it`
-			: Number.isFinite(ageMs) && ageMs > DAEMON_STALE_MS
-				? `no heartbeat for ${formatDuration(ageMs)}`
-				: `running (beat ${formatDuration(ageMs)} ago)`;
+			? `stale record (status ${recorded}, pid ${info.pid} dead) - /goal daemon stop clears it`
+			: !claimsLive
+				? `not running (record says ${recorded}; pid ${info.pid} is alive but belongs to something else - /goal daemon <mandate> starts a new one)`
+				: Number.isFinite(ageMs) && ageMs > DAEMON_STALE_MS
+					? `no heartbeat for ${formatDuration(ageMs)} (pid ${info.pid}) - probably gone; /goal daemon stop retires it`
+					: `running (beat ${formatDuration(ageMs)} ago)`;
 		return {
 			id: `daemon pid ${info.pid}`,
-			// The recorded status earns a field only when it is not already named above.
-			statusLine: `${health}${alive ? " · " + singleLine(String(info.status ?? "?")) : ""} · ${info.iterations ?? 0} cycles · mandate: ${truncate(scrubSecrets(singleLine(info.mandate ?? "")), 60)}`,
+			// The recorded status earns a field only when nothing above already named it.
+			statusLine: `${health}${alive && claimsLive && !(Number.isFinite(ageMs) && ageMs > DAEMON_STALE_MS) ? " · " + recorded : ""} · ${info.iterations ?? 0} cycles · mandate: ${truncate(scrubSecrets(singleLine(info.mandate ?? "")), 60)}`,
 		};
 	}
 
@@ -4789,7 +4807,8 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 						}
 						return;
 					}
-					if (rest === "stop") {
+					if (/^stop(\s+--force)?$/.test(rest.trim())) {
+						const forceStop = /--force/.test(rest);
 						const info = readDaemonInfo(cwd);
 						// Kill-target sanity: pid comes from a file on shared disk. A
 						// planted daemon.json must not be able to make this command kill
@@ -4800,7 +4819,35 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 							info.pid >= 4 &&
 							info.pid !== process.pid;
 						if (!info || !sanePid || !processAlive(info.pid)) {
-							safeNotify(ctx, "No running daemon to stop.", "warning");
+							// Reliability (610): "nothing running" is also the moment the workspace
+							// must become STARTABLE again. A stale lock used to survive here while
+							// /goal daemon status told the operator this very command clears it.
+							const clearedPid = clearStaleDaemonLock(cwd);
+							if (info && (info.status === "running" || info.status === "starting")) writeDaemonInfo(cwd, { status: "stopped", operator: true });
+							safeNotify(ctx,
+								clearedPid !== undefined
+									? `No live daemon; cleared a stale lock (pid ${clearedPid} is gone). This workspace can be started again.`
+									: info
+										? "No running daemon to stop (record marked stopped). This workspace can be started again."
+										: "No running daemon to stop.",
+								"info");
+							return;
+						}
+						// Reliability (610): a live pid is NOT proof of a live DAEMON. Windows recycles
+						// pids, so a crashed daemon's recorded pid can belong to an unrelated process -
+						// and killing that is data loss in someone else's app. The heartbeat is the
+						// proof: a daemon beats, a stranger never touches daemon.json. Stale beat = the
+						// daemon is gone; retire the record and the lock, kill nothing.
+						const beatAgeMs = info.lastBeat ? Date.now() - Date.parse(info.lastBeat) : Infinity;
+						if (!forceStop && !(Number.isFinite(beatAgeMs) && beatAgeMs <= DAEMON_STALE_MS)) {
+							const clearedPid = clearStaleDaemonLock(cwd);
+							writeDaemonInfo(cwd, { status: "stopped", operator: true });
+							safeNotify(ctx,
+								`Not killing pid ${info.pid}: it is alive but this daemon's last heartbeat was ` +
+								`${Number.isFinite(beatAgeMs) ? formatDuration(beatAgeMs) : "never"} ago, so the pid is most likely recycled. ` +
+								`Record marked stopped${clearedPid !== undefined ? " and the stale lock cleared" : ""} - this workspace can be started again. ` +
+								`If you are certain pid ${info.pid} is the daemon: /goal daemon stop --force`,
+								"warning");
 							return;
 						}
 						try {
