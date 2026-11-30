@@ -2243,6 +2243,73 @@ const sections = {
     }
     ok("export: state+inbox+diary artifact, scrubbed, unique name, json, link-refused");
   },
+  "fleet search: cross-workspace diary query (cycle 611)": async (h) => {
+    // CAPABILITY 611. The diary corpus is per workspace and search is workspace-scoped, so an
+    // operator running loops in several projects had no way to ask "which workspace did I
+    // record that in?" - they had to walk into each project and search again. /goal fleet
+    // search <query> composes the 594 fresh-workspace enumerator with the 231 parse cache.
+    const sessRoot = path.join(os.homedir(), ".pi", "agent", "sessions");
+    const NL = String.fromCharCode(10);
+    const DASH = String.fromCharCode(8212);
+    const mk = (name, cwd) => {
+      const dir = path.join(sessRoot, name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "2026-01-01T00-00-00Z_pin.jsonl"), JSON.stringify({ type: "session", cwd }) + NL);
+      return dir;
+    };
+    const pinDir = path.join(sessRoot, "--C--fleet-search-611--");
+    const wsA = fs.mkdtempSync(path.join(os.tmpdir(), "fs611a-"));
+    const wsB = fs.mkdtempSync(path.join(os.tmpdir(), "fs611b-"));
+    const writeDiary = (ws, lines) => {
+      const d = path.join(ws, "goal-diary");
+      fs.mkdirSync(d, { recursive: true });
+      // entries are written verbatim: the fixture joins literal lines, no regex
+      fs.writeFileSync(path.join(d, "2026-01-02.md"), lines.join(NL) + NL);
+    };
+    try {
+      mk("--C--fleet-search-611--", wsA);
+      mk("--C--fleet-search-611b--", wsB);
+      writeDiary(wsA, [
+        "## 10:00 " + DASH + " alpha entry finds ZQ611MARK",
+        "- kind: work", "- what: alpha body", "- how: h", "- why: y", "",
+        "## 09:00 " + DASH + " unrelated alpha",
+        "- kind: work", "- what: nothing here", "- how: h", "- why: y", "",
+      ]);
+      writeDiary(wsB, [
+        "## 11:00 " + DASH + " beta entry also ZQ611MARK",
+        "- kind: verification", "- what: beta body", "- how: h", "- why: y", "",
+      ]);
+      const render = async (cmd) => { h.notifications.length = 0; await h.commands.goal.handler(cmd, h.fakeCtx); return h.notifications.map((n) => n[0]).join("|"); };
+      const out = await render("fleet search ZQ611MARK");
+      assert(/fleet search "ZQ611MARK"/.test(out), "header names the query: " + out.slice(0, 160));
+      assert(/data, not directives/.test(out), "framed as recorded data");
+      assert(out.includes("alpha entry finds ZQ611MARK"), "hit from workspace A");
+      assert(out.includes("beta entry also ZQ611MARK"), "hit from workspace B (the point of the command)");
+      assert(!out.includes("unrelated alpha"), "non-matching entries are not listed");
+      assert((out.match(/ZQ611MARK/g) ?? []).length >= 2, "both workspaces represented");
+      assert(/2 matching entr/.test(out), "total match count: " + out.slice(0, 200));
+
+      // a query with no hits says so, and names how many workspaces were searched
+      const none = await render("fleet search ZQ611-NOPE");
+      assert(/no diary entry matches in \d+ fresh workspace/.test(none), "honest empty: " + none.slice(0, 160));
+
+      // usage guard
+      const bare = await render("fleet search");
+      assert(/Usage: \/goal fleet search/.test(bare), "bare search prints usage: " + bare.slice(0, 120));
+
+      // the plain fleet views still work (the sub-view must not swallow them)
+      const plain = await render("fleet");
+      assert(plain.length > 0 && !/fleet search/.test(plain), "plain fleet unaffected");
+      const acts = await render("fleet activity");
+      assert(typeof acts === "string", "fleet activity still dispatches");
+    } finally {
+      fs.rmSync(pinDir, { recursive: true, force: true });
+      fs.rmSync(path.join(sessRoot, "--C--fleet-search-611b--"), { recursive: true, force: true });
+      fs.rmSync(wsA, { recursive: true, force: true });
+      fs.rmSync(wsB, { recursive: true, force: true });
+    }
+    ok("fleet search: hits from multiple workspaces, honest empty, usage, other fleet views intact");
+  },
   "daemon stop: stale lock cleared, recycled pid spared (cycle 610)": async (h) => {
     // RELIABILITY 610: two defects, both on the SAME operator promise.
     // (1) /goal daemon stop said "No running daemon to stop" and returned WITHOUT clearing a
@@ -2374,42 +2441,53 @@ const sections = {
     await new Promise((r) => setTimeout(r, 300));
     writeRecord(sleeper.pid, "running");
     fs.writeFileSync(lockPath, JSON.stringify({ pid: dead, at: new Date().toISOString() }));
-    const worker = spawn(process.execPath, [path.join(import.meta.dirname, "daemon-lock-worker.mjs"), h.CWD, "2500"], { stdio: ["ignore", "pipe", "pipe"] });
-    let out = "", errOut = "";
-    worker.stdout.on("data", (d) => { out += d; });
-    worker.stderr.on("data", (d) => { errOut += d; });
-    const exited = new Promise((r) => worker.on("exit", r));
-    // Poll for lock AND record together: the child writes the lock first and the record a
-    // few hundred microseconds later (same synchronous tick), so a lock-only poll races the
-    // record read and fails under load (observed in --reverse).
-    //
-    // Reliability 610: this poll flaked ONCE in a full-suite run with "out= err=" - the child
-    // had not finished booting jiti + the 336KB extension inside the old 20s window, and the
-    // failure carried no evidence to tell that apart from a real refusal or a crash. Now the
-    // window is 45s (boot is a 1.5-3s idle cost, 10s+ on a loaded box), an early exit fails
-    // IMMEDIATELY with the exit code, and a timeout prints what the child said plus where the
-    // lock/record actually stand - a test that cannot explain itself costs a debugging cycle.
-    let workerExit = null;
-    exited.then((code, signal) => { workerExit = { code, signal }; });
-    const held = await (async () => {
-      const deadline = Date.now() + 45000;
+    // Fixture child: boots jiti + the whole extension before it can lock anything. MEASURED:
+    // a warm jiti fs-cache boot is 5.7s, a COLD one - i.e. the first run after any goal.ts
+    // edit, since the cache is keyed by content hash - is 48s on this box. A 45s window
+    // therefore failed exactly when it was most likely to be run (right after a change) and
+    // the old message ('out= err=') said nothing about why. The window is 130s (cold boot +
+    // headroom) and the launch still retries once, which then hits the warm cache.
+    const launchWorker = async () => {
+      const w = spawn(process.execPath, [path.join(import.meta.dirname, "daemon-lock-worker.mjs"), h.CWD, "2500"], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "", errOut = "", exited = null;
+      w.stdout.on("data", (d) => { out += d; });
+      w.stderr.on("data", (d) => { errOut += d; });
+      w.on("exit", (code, signal) => { exited = { code, signal }; });
+      // Poll for lock AND record together: the child writes the lock first and the record a
+      // few hundred microseconds later (same synchronous tick), so a lock-only poll races the
+      // record read and fails under load (observed in --reverse).
+      const deadline = Date.now() + 130000;
+      let held;
       while (Date.now() < deadline) {
         try {
           const o = JSON.parse(fs.readFileSync(lockPath, "utf8"));
           const rec = JSON.parse(fs.readFileSync(infoPath, "utf8"));
-          if (o.pid === worker.pid && rec.pid === worker.pid) return o;
+          if (o.pid === w.pid && rec.pid === w.pid) { held = o; break; }
         } catch { /* not yet written */ }
-        if (workerExit) return undefined; // exited without ever holding: evidence below
+        if (exited) break; // exited without ever holding: evidence, retry
         await new Promise((r) => setTimeout(r, 50));
       }
-      return undefined;
-    })();
+      return { w, held, out, errOut, exited };
+    };
+    let attempt = await launchWorker();
+    if (attempt.held === undefined) {
+      try { attempt.w.kill(); } catch {}
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: dead, at: new Date().toISOString() }));
+      writeRecord(sleeper.pid, "running");
+      attempt = await launchWorker();
+    }
+    const worker = attempt.w;
+    const held = attempt.held;
+    const out = attempt.out, errOut = attempt.errOut;
     const lockNow = (() => { try { return fs.readFileSync(lockPath, "utf8").slice(0, 120); } catch { return "<none>"; } })();
     assert(held !== undefined,
-      "stale lock taken over by the daemon child: exit=" + JSON.stringify(workerExit) +
+      "stale lock taken over by the daemon child: exit=" + JSON.stringify(attempt.exited) +
       " out=" + out.slice(-160) + " err=" + errOut.slice(-240) + " lock=" + lockNow);
     assert(JSON.parse(fs.readFileSync(infoPath, "utf8")).pid === worker.pid, "takeover claimed the state record before starting");
-    await exited;
+    // the child holds 2500ms then exits: poll its lock release instead of awaiting a promise
+    // the retry refactor removed (the exit listener now writes into the attempt record)
+    const releaseDeadline = Date.now() + 30000;
+    while (fs.existsSync(lockPath) && Date.now() < releaseDeadline) await new Promise((r) => setTimeout(r, 50));
     assert(!fs.existsSync(lockPath), "lock released on daemon exit (a leftover would strand the workspace)");
     try { sleeper.kill(); } catch {}
     ok("daemon singleton: refuse when live, reclaim when stale, release on exit");

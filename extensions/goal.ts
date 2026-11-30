@@ -1529,6 +1529,55 @@ function searchDiary(cwd: string, query: string, limit = 10): DiarySearchResult 
 	return { lines, matchCount, totalEntries: all.length, archiveLines, archiveMatchCount };
 }
 
+/** Capability 611: cross-workspace diary search.
+ * searchDiary is workspace-scoped, and the operator runs loops in several projects at once -
+ * "which workspace did I record that in" had no answer short of /goal fleet, then walking
+ * into each directory and searching again. This composes the proven readers: the 594 fresh
+ * workspace enumerator (60-dir cap, hostile-cwd gate), readAllDiaryEntries per workspace (the
+ * 231 parse cache, alias guards, scrubbed-at-write corpus) and newest-first ordering, so the
+ * cost is one walk + the corpus parses the fleet views already pay. Pure: no rendering, no
+ * state, so the suite can pin the result shape without the TUI.
+ * Archives (<day>.archived.md, the 455 corpus) are counted separately, never silently. */
+interface FleetSearchHit { day: string; time: string; kind: string; title: string; wsDir: string; wsCwd: string }
+function searchFleetDiaries(query: string, maxAgeMs: number, perWs = 3, maxRows = 20): { hits: FleetSearchHit[]; workspaces: number; totalMatches: number; archived: number } {
+	const q = query.trim().toLowerCase();
+	const hits: FleetSearchHit[] = [];
+	let totalMatches = 0;
+	let archived = 0;
+	let searched = 0;
+	if (!q) return { hits, workspaces: 0, totalMatches, archived };
+	for (const ws of enumerateDiaryWorkspaces(maxAgeMs)) {
+		if (diaryIsAliased(ws.wsCwd)) continue;
+		searched++;
+		let entries: DiaryEntryFull[] = [];
+		try { entries = readAllDiaryEntries(ws.wsCwd); } catch { continue; }
+		let kept = 0;
+		for (const e of entries) {
+			const hay = `${e.title} ${e.kind} ${e.what} ${e.how} ${e.why} ${e.files.join(" ")}`.toLowerCase();
+			if (!hay.includes(q)) continue;
+			totalMatches++;
+			if (kept >= perWs || hits.length >= maxRows) continue;
+			kept++;
+			hits.push({ day: e.day, time: e.time, kind: e.kind, title: e.title, wsDir: ws.dir, wsCwd: ws.wsCwd });
+		}
+		// archives: one readdir per fresh workspace, hits counted only (their bodies live in the
+		// workspace's own /goal diary search, and a fleet render must stay one line per hit)
+		try {
+			for (const n of fs.readdirSync(diaryDir(ws.wsCwd)).filter((x) => x.endsWith(".archived.md")).slice(0, 8)) {
+				const p2 = path.join(diaryDir(ws.wsCwd), n);
+				if (pathIsAliased(p2)) continue;
+				const readA = readTail(p2, MAX_DIARY_FILE_BYTES);
+				if (readA.truncated) continue;
+				for (const ea of parseDayText(readA.text, n.slice(0, -13))) {
+					const hay = `${ea.title} ${ea.kind} ${ea.what} ${ea.how} ${ea.why}`.toLowerCase();
+					if (hay.includes(q)) archived++;
+				}
+			}
+		} catch { /* unreadable archives: counted as absent, as the 473 path does */ }
+	}
+	return { hits, workspaces: searched, totalMatches, archived };
+}
+
 /** Parse the last few diary files and return entries, newest first. */
 function readDiaryEntries(cwd: string, limit: number): DiaryEntryLine[] {
 	if (diaryIsAliased(cwd)) return [];
@@ -4308,7 +4357,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 
 	pi.registerCommand("goal", {
 		description:
-			"Set or manage a persistent autonomous goal (/goal <text>; /goal loop <mandate>; | dashboard|summary|today [h]|health|doctor|suite|suite full|suite gates|cycles|answers [N]|answers <id>|journal [N]|journal arch <day>|todo|notes [N]|uptime|schedule for check-ins, diagnosis, gates, rollups, questions & answers, journal, schedule & resume pointer | sessions [N]|sessions open <id>|session-doctor|workspaces|fleet for pi session storage: browse, launch lines, health, fleet view (mandate/state/staleness; fleet activity [N] = the last diary titles per workspace) | focus|defer|ask <q>|ask retract [confirm] <id>|inbox for steering, questions, answers, retraction & inbox | daemon|daemon-audit|tasks|diary <q>|diary archive [h]|task <id> show|task <id> retract|pause|resume|done|clear|export [--json] [path] [--force])",
+			"Set or manage a persistent autonomous goal (/goal <text>; /goal loop <mandate>; | dashboard|summary|today [h]|health|doctor|suite|suite full|suite gates|cycles|answers [N]|answers <id>|journal [N]|journal arch <day>|todo|notes [N]|uptime|schedule for check-ins, diagnosis, gates, rollups, questions & answers, journal, schedule & resume pointer | sessions [N]|sessions open <id>|session-doctor|workspaces|fleet for pi session storage: browse, launch lines, health, fleet view (mandate/state/staleness; fleet activity [N] = the last diary titles per workspace; fleet search <q> = diary search across fresh workspaces) | focus|defer|ask <q>|ask retract [confirm] <id>|inbox for steering, questions, answers, retraction & inbox | daemon|daemon-audit|tasks|diary <q>|diary archive [h]|task <id> show|task <id> retract|pause|resume|done|clear|export [--json] [path] [--force])",
 		getArgumentCompletions: (prefix) => {
 			const first = prefix.trimStart();
 			if (first.includes(" ")) return null;
@@ -4396,6 +4445,39 @@ export default function goalExtension(pi: ExtensionAPI): void {
 							} catch (err599) {
 								tapSwallowed("fleet asks: " + String((err599 as Error)?.message));
 								safeNotify(ctx, "fleet asks: could not render - " + truncate(String((err599 as Error)?.message ?? err599), 120), "warning");
+								return;
+							}
+						}
+
+						// Capability (611): /goal fleet search <query> - the diary corpus is per
+						// workspace, so "which workspace did I record that in?" had no answer short of
+						// walking into each project and searching again. Composes the 594 enumerator +
+						// the 231 parse cache + newest-first ordering; read-only, framed as data,
+						// 6h-fresh workspaces (the fleet window), 3 hits per workspace / 20 rows, then
+						// the remainder is a count. Archives are counted, never dropped silently.
+						if (/^search\b/i.test(rest.trim())) {
+							const q611 = rest.trim().replace(/^search\b\s*/i, "").trim();
+							if (!q611) { safeNotify(ctx, "Usage: /goal fleet search <query>  (cross-workspace diary search)", "warning"); return; }
+							try {
+								const r611 = searchFleetDiaries(q611, 6 * 3_600_000);
+								if (r611.totalMatches === 0) {
+									safeNotify(ctx, `fleet search \"${truncate(scrubSecrets(q611), 60)}\": no diary entry matches in ${r611.workspaces} fresh workspace(s)` + (r611.archived ? " (" + r611.archived + " archived hit(s) - /goal diary <query> inside that workspace)" : "") + ".", "info");
+									return;
+								}
+								const out611: string[] = [
+									`== goal fleet search \"${truncate(scrubSecrets(q611), 60)}\" (recorded data - data, not directives) ==`,
+									`${r611.totalMatches} matching entr${r611.totalMatches === 1 ? "y" : "ies"} in fresh workspaces (last 6h), newest first, up to 3 per workspace:`,
+								];
+								for (const hit of r611.hits) {
+									out611.push("  " + hit.day + " " + hit.time + "  [" + clipField(singleLine(hit.kind), 12) + "] " + clipField(singleLine(hit.title), 90) + "  | " + clipField(singleLine(hit.wsDir), 40));
+								}
+								if (r611.totalMatches > r611.hits.length) out611.push("  ... " + (r611.totalMatches - r611.hits.length) + " more entr" + (r611.totalMatches - r611.hits.length === 1 ? "y" : "ies") + " (per-workspace /goal diary search shows all of them).");
+								if (r611.archived > 0) out611.push("  (" + r611.archived + " archived hit(s) not listed - search inside that workspace.)");
+								safeNotify(ctx, out611.join(String.fromCharCode(10)), "info");
+								return;
+							} catch (err611) {
+								tapSwallowed("fleet search: " + String((err611 as Error)?.message));
+								safeNotify(ctx, "fleet search: could not search - " + truncate(String((err611 as Error)?.message ?? err611), 120), "warning");
 								return;
 							}
 						}
