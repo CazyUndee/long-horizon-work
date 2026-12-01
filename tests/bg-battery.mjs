@@ -233,6 +233,24 @@ console.log("\n[9] explosive update_filter refused (pentest 2026-11-29)");
 		assert(/backtracks catastrophically/.test(res.content[0].text), `613 refusal names the reason for ${pat}`, res.content[0].text);
 	}
 	// And the screen must not become a blanket ban: these are ordinary log filters.
+	// Pentest 614: the 613 screen compared branches by raw prefix and whole-branch charset,
+	// so three shapes it accepted were measured explosive with a FAILING suffix (the realistic
+	// case - most log lines do not match): (a{1,2}|aa)+b 6.0s at 26 chars, ([ab]|ab)+c 1.6s at
+	// 22, (a??|aa)+b 104ms at 26. Now screened via trailing-quantifier normalisation plus a
+	// leading-atom overlap test.
+	const explosive614 = ["(a{1,2}|aa)+b", "([ab]|ab)+c", "(a??|aa)+b", "(a|a.)+z", "(\\d|[0-9]x)+z"];
+	for (const pat of explosive614) {
+		const res = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: pat });
+		assert(res.details.ok === false, `614 explosive ${pat} refused`, res.content[0].text);
+		assert(/backtracks catastrophically/.test(res.content[0].text), `614 refusal names the reason for ${pat}`, res.content[0].text);
+	}
+	// ...without turning ordinary quantified alternatives into casualties.
+	const legal614 = ["(?:foo|bar)+", "(aa|bb)+", "(a|b)+", "(?:DONE|FAIL)+", "(0|[1-9])+",
+		"([0-9]|x)+", "(foo|[0-9])+", "(ab|cd)+"];
+	for (const pat of legal614) {
+		const res = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: pat, on_finish: "notify" });
+		assert(res.details.ok === true, `614 legal ${pat} accepted`, res.content[0].text);
+	}
 	const legal613 = ["DONE|FAIL|error", "(?:foo|bar)+", "(aa|bb)+", "(a|b)+", "(a+){2,10}",
 		"ERROR|WARN(ING)?", "\\d{4}-\\d{2}-\\d{2}", "(DONE|FAIL)", "warn(ed)?:.*",
 		"(0|[1-9][0-9]*)", "^(ok|fail)", "(\\w)\\1+", "[0-9]+ms"];

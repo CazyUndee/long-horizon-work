@@ -195,20 +195,64 @@ function singleAtomChars(branch: string): Set<string> | undefined {
 	return out;
 }
 
-/** Do two branches of a quantified group compete for the same input? Prefix relations
- *  ((a|aa)) and charset subsets ((\d|\w)) are the two that make a repeat exponential;
- *  equal branches and an EMPTY branch ((a|)) are degenerate cases of the same thing. */
+/** Strip TRAILING quantifiers from a branch before comparing shapes: `a??`, `a{1,2}` and
+ *  `a` are all "one-or-two a"s competing for the same input, and the raw strings differ. */
+function stripTrailingQuantifiers(branch: string): string {
+	let b = branch.trim();
+	for (;;) {
+		const next = b.replace(/(?:[+*?]|\{\d+(?:,\d*)?\})\??$/, "");
+		if (next === b) return b;
+		b = next;
+	}
+}
+
+/** Charset of the branch's LEADING atom (undefined when it is not a single-atom class or
+ *  literal). `ab` leads with {a}; `[ab]` leads with {a,b} - which is how `([ab]|ab)+` is
+ *  seen as competing for the same input. */
+function leadingAtomChars(branch: string): Set<string> | undefined {
+	const b = branch.trim();
+	if (!b) return undefined;
+	if (b.startsWith("\\")) {
+		const two = b.slice(0, 2);
+		const ch = singleAtomChars(two);
+		if (ch) return ch;
+	}
+	if (b.startsWith("[")) {
+		const close = b.indexOf("]");
+		if (close > 0) return singleAtomChars(b.slice(0, close + 1));
+		return undefined;
+	}
+	return singleAtomChars(b[0]!);
+}
+
+/** Do two branches compete for the same input? (pentest 614: three shapes the prefix +
+ *  whole-branch-subset rules missed, each measured explosive with a failing suffix -
+ *  (a{1,2}|aa)+b 6.0s at 26 chars, ([ab]|ab)+c 1.6s at 22, (a??|aa)+b 104ms at 26.) */
 function branchesOverlap(x: string, y: string): boolean {
 	const X = x.trim();
 	const Y = y.trim();
 	if (!X || !Y) return true;
 	if (X === Y) return true;
 	if (X.startsWith(Y) || Y.startsWith(X)) return true;
+	const nx = stripTrailingQuantifiers(X);
+	const ny = stripTrailingQuantifiers(Y);
+	if (nx === ny) return true;
+	if (nx.startsWith(ny) || ny.startsWith(nx)) return true;
 	const cx = singleAtomChars(X);
 	const cy = singleAtomChars(Y);
-	if (!cx || !cy) return false;
-	const subset = (a: Set<string>, b: Set<string>) => [...a].every((c) => b.has(c));
-	return subset(cx, cy) || subset(cy, cx);
+	if (cx && cy) {
+		const subset = (a: Set<string>, b: Set<string>) => [...a].every((c) => b.has(c));
+		if (subset(cx, cy) || subset(cy, cx)) return true;
+	}
+	// one branch is a single character, the other starts with a character that can be the
+	// same one: ([ab]|ab), (a|a.) - the longer branch must be able to CONSUME the shorter.
+	const lx = leadingAtomChars(nx);
+	const ly = leadingAtomChars(ny);
+	if (!lx || !ly) return false;
+	const share = [...lx].some((c) => ly.has(c));
+	if (!share) return false;
+	if (cx || cy) return true; // one side is exactly one atom
+	return false;
 }
 
 function looksExplosive(pattern: string): boolean {

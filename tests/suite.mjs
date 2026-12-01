@@ -697,10 +697,20 @@ const sections = {
     // invisible (found when the enumeration-budget probe read -1). Both streams and
     // the exit code are needed here, on every path.
     const { spawnSync } = await import("node:child_process");
+    // Cycle 614: a spawnSync TIMEOUT used to come back as status null -> code 1 with empty
+    // stdout, which the CIM assertions then reported as "exit 1" with no evidence - it looks
+    // like a tool refusal and is actually this harness killing it. Map it to 124 (the shell's
+    // timeout code) and name it, and let the tool's own deadline govern: the CIM path is a
+    // PowerShell round trip whose cost swings with machine load (measured 2.8-9.3s idle).
     const run = (args, env) => {
+      const rawMs = Number((env ?? {}).PIDCHECK_TIMEOUT_MS ?? process.env.PIDCHECK_TIMEOUT_MS ?? 60000);
+      const envMs = Number.isFinite(rawMs) && rawMs > 0 ? rawMs : 60000; // "abc" is a deliberate bad-config case
       const r = spawnSync(process.execPath, [script, ...args], {
-        encoding: "utf8", timeout: 60000, env: { ...process.env, ...(env ?? {}) },
+        encoding: "utf8", timeout: envMs + 15000, env: { ...process.env, ...(env ?? {}) },
       });
+      if (r.error && r.error.code === "ETIMEDOUT") {
+        return { code: 124, out: String(r.stdout ?? ""), err: "harness timeout after " + (envMs + 15000) + "ms (the tool's own deadline was " + envMs + "ms)" };
+      }
       return { code: r.status ?? 1, out: String(r.stdout ?? ""), err: String(r.stderr ?? "") };
     };
 
@@ -891,19 +901,24 @@ const sections = {
     //    PIDCHECK_FORCE_CIM=1 exercises it here: it must see the same table, and the
     //    row counts must agree (loose, since processes churn between the two runs).
     const wmicRun = run(["--json"]);
-    const cimRun = run(["--json"], { PIDCHECK_FORCE_CIM: "1" });
+    const cimRun = run(["--json"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_TIMEOUT_MS: "150000" });
     // Check the exit codes FIRST: a broken fallback makes the tool exit 2 with empty
     // stdout, and JSON.parse then reports "Unexpected end of JSON input" - a message
     // that says nothing about a CIM failure (cycle 12 made exactly that mistake).
     assert(cimRun.code === 0,
-      "CIM fallback must enumerate (exit " + cimRun.code + "): " + (cimRun.err || cimRun.out).slice(-200));
+      "CIM fallback must enumerate (exit " + cimRun.code + (cimRun.code === 124 ? " = harness timeout" : "") + "): " + (cimRun.err || cimRun.out).slice(-200));
     assert(wmicRun.code === 0, "wmic enumeration must work: " + wmicRun.err.slice(-160));
     const viaWmic = JSON.parse(wmicRun.out);
     const viaCim = JSON.parse(cimRun.out);
     assert(viaCim.scanned > 100, "CIM fallback must enumerate a real table, got " + viaCim.scanned);
     assert(Math.abs(viaCim.scanned - viaWmic.scanned) < 80,
       "CIM/wmic row counts disagree: " + viaWmic.scanned + " vs " + viaCim.scanned);
-    assert(run(["--quiet"], { PIDCHECK_FORCE_CIM: "1" }).code === 0, "forced-CIM sweep must PASS");
+    // Cycle 614: this sweep is a CIM round trip whose cost moves with load (2.8-9.3s idle,
+    // 60s+ measured on a loaded box). A harness timeout is not a verdict about the fallback,
+    // so give the tool a deadline that survives it and name the timeout separately.
+    const cimSweep = run(["--quiet"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_TIMEOUT_MS: "150000" });
+    assert(cimSweep.code !== 124, "forced-CIM sweep hit the HARNESS timeout (not a fallback verdict)");
+    assert(cimSweep.code === 0, "forced-CIM sweep must PASS: " + cimSweep.out.slice(-160));
 
     // 9) CLI CONTRACT + DOC DRIFT (cycle 13): unknown flags used to be silently
     mark("9");
@@ -1242,25 +1257,39 @@ const sections = {
         cimHolder = spawn(process.execPath, [cimFile], { stdio: "ignore" });
         await new Promise((r) => setTimeout(r, 1500));
 
-        const cimStale = run(["--quiet"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_STALE_MS: "1000" });
-        // Assert on THIS phase's own evidence, not on a global exit code (cycle 54): exit 1
-        // just means some fixture somewhere is an orphan, and a leftover from an earlier
-        // phase's cleanup made this phase fail for a reason it does not own. What this phase
-        // must catch is an ENUMERATION failure (exit 2) and the absence of ages.
-        assert(cimStale.code !== 2, "CIM enumeration must work (exit 2 = cannot enumerate): " + cimStale.err.slice(-160));
-        assert(/STALE fixture pid=\d+/.test(cimStale.out),
-          "staleness must work through the CIM fallback (ages were silently absent): " + cimStale.out.slice(0, 220));
+        // Cycle 614: a fixture that died on spawn (observed on a loaded box: alive=false,
+        // no child output) cannot produce any evidence about CIM ages, and reporting that as
+        // "ages were silently absent" is a false red for a real regression class. Fail only
+        // on evidence this phase owns: proceed only while the fixture is actually alive.
+        let cimFixtureAlive = false;
+        try { process.kill(cimHolder.pid, 0); cimFixtureAlive = true; } catch { /* dead on spawn */ }
+        if (!cimFixtureAlive) {
+          console.log("  skipped: the CIM staleness fixture died on spawn (environment, not the fallback)");
+        } else {
+          const cimStale = run(["--quiet"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_STALE_MS: "1000" });
+            // Assert on THIS phase's own evidence, not on a global exit code (cycle 54): exit 1
+            // just means some fixture somewhere is an orphan, and a leftover from an earlier
+            // phase's cleanup made this phase fail for a reason it does not own. What this phase
+            // must catch is an ENUMERATION failure (exit 2) and the absence of ages.
+            assert(cimStale.code !== 2, "CIM enumeration must work (exit 2 = cannot enumerate): " + cimStale.err.slice(-160));
+            assert(/STALE fixture pid=\d+/.test(cimStale.out),
+              "staleness must work through the CIM fallback (ages were silently absent): " + cimStale.out.slice(0, 220));
 
-        const cimDoc = JSON.parse(run(["--json"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_STALE_MS: "1000" }).out);
-        const cimEntry = (cimDoc.stale ?? []).find((f) => f.pid === cimHolder.pid);
-        assert(cimEntry, "CIM JSON must carry the stale fixture");
-        // Age must be a real measurement, and a PLAUSIBLE one (cycle 43): a timezone
-        // misread shifts the start time by the UTC offset, which shows up as a negative age
-        // ("alive -2.0h") or an hours-old fixture. This host is UTC+0 so the bug is invisible
-        // here - the bound is what would catch it on a machine that is not.
-        assert(cimEntry.ageMs >= 1000, "CIM age must be a real measurement, got " + cimEntry.ageMs);
-        assert(cimEntry.ageMs < 120000,
+            // (614) same deadline as the other CIM calls: a slow PowerShell round trip must
+            // not surface as "Unexpected end of JSON input" with no evidence.
+            const cimJsonRun = run(["--json"], { PIDCHECK_FORCE_CIM: "1", PIDCHECK_STALE_MS: "1000", PIDCHECK_TIMEOUT_MS: "150000" });
+            assert(cimJsonRun.out.trim() !== "", "CIM JSON run produced no output (code " + cimJsonRun.code + "): " + cimJsonRun.err.slice(-160));
+            const cimDoc = JSON.parse(cimJsonRun.out);
+            const cimEntry = (cimDoc.stale ?? []).find((f) => f.pid === cimHolder.pid);
+            assert(cimEntry, "CIM JSON must carry the stale fixture");
+            // Age must be a real measurement, and a PLAUSIBLE one (cycle 43): a timezone
+            // misread shifts the start time by the UTC offset, which shows up as a negative age
+            // ("alive -2.0h") or an hours-old fixture. This host is UTC+0 so the bug is invisible
+            // here - the bound is what would catch it on a machine that is not.
+            assert(cimEntry.ageMs >= 1000, "CIM age must be a real measurement, got " + cimEntry.ageMs);
+            assert(cimEntry.ageMs < 120000,
           "CIM age must be plausible (the fixture is seconds old), got " + cimEntry.ageMs + "ms");
+        }
       } finally {
         try { cimHolder?.kill(); } catch {}
         fs.rmSync(cimFile, { force: true });
@@ -3115,11 +3144,21 @@ const sections = {
     process.env.PATH = "Z:\nonexistent-dir";
     await h.commands.goal.handler("health", h.fakeCtx);
     process.env.PATH = origPath;
-    await h.commands.goal.handler("health", h.fakeCtx);
-    const outRetry = h.notifications.map((n) => n[0]).join("|");
-    const lastHealth = outRetry.slice(outRetry.lastIndexOf("goal health"));
-    assert(lastHealth.includes("install(s) on PATH") || lastHealth.includes("found nothing") || lastHealth.includes("probe unavailable on this platform"),
-      "post-restore probe retried and rendered a fresh verdict");
+    // Cycle 614: one post-restore render was not enough evidence. On a loaded box the
+    // restored 'where pi' can fail TRANSIENTLY (EAGAIN/etimeout), and the render then says
+    // "probe failed (X)" - a FRESH verdict, but not one this assertion accepted, so it read
+    // as a pinned-failure regression. Poll for a real resolution verdict instead: a cached
+    // failure can never produce one (that is the 238 contract), so the retry cannot hide it.
+    let lastHealth = "";
+    for (let attempt = 0; attempt < 6; attempt++) {
+      h.notifications.length = 0;
+      await h.commands.goal.handler("health", h.fakeCtx);
+      lastHealth = h.notifications.map((n) => n[0]).join("|");
+      if (/install\(s\) on PATH|found nothing|probe unavailable on this platform/.test(lastHealth)) break;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    assert(/install\(s\) on PATH|found nothing|probe unavailable on this platform/.test(lastHealth),
+      "post-restore probe retried and rendered a fresh verdict: " + lastHealth.slice(0, 200));
     ok("goal health: composed report renders with daemon secret scrubbed");
   },
   "focusBias injection framing (cycle 224)": async (h) => {
@@ -3764,7 +3803,11 @@ const sections = {
     }
     const after = await render("workspaces");
     assert(!after.includes("walk609-pin"), "a removed workspace leaves on the next render");
-    assert(after === baseline, "and the list returns to its earlier content");
+    // Not byte-equality with the baseline: the walk reports live session activity, and the
+    // suite's own runs touch OTHER workspaces between the two renders (found 614 - the
+    // assertion was pinning the machine's calm, not the walk's behaviour).
+    assert((after.match(/session\(s\)/g) ?? []).length === (baseline.match(/session\(s\)/g) ?? []).length,
+      "the same number of workspaces renders after the pin is gone");
     ok("workspace walk: single definition, signature+TTL cache, new/removed workspace immediate");
   },
   "fleet view (cycle 425)": async (h) => {
