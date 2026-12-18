@@ -37,6 +37,7 @@ or export a scrubbed report with `/work export`.
 | `/work goal ...` | Explicit goal form, including `/work goal fleet` (the cross-workspace goal fleet report). |
 | `/work save` | Snapshot all open pi sessions. |
 | `/work load [file]` | Restore a saved session snapshot as tabs/windows. |
+| `/work jobs [list\|log <id>\|kill <id>]` | Inspect or control background jobs from the operator side. |
 | `/work speed` | Average output tokens/sec for the current model. |
 | `/work deepaigate [status\|start\|stop\|log]` | Manage the local DeepAI OpenAI-compatible gateway on `127.0.0.1:8787`. |
 | `/work peers [list\|send <target> <message>\|name <name>]` | Cross-session peer mailboxes. |
@@ -68,7 +69,7 @@ not separate top-level extensions and do not register extra slash commands.
 |---|---|
 | **goal** | Persistent goals and `loop` improve mode, focus rotation, pause/resume/defer, dashboard/summary/today/health/doctor/uptime/schedule, cross-workspace goal fleet views, host task inbox, questions and answers, session browser, daemon holder, and the `goal` + `diary` tools. |
 | **memory** | User-global persistent memory facts, lessons, project paths, and references via the `memory` tool. |
-| **background-jobs** | Fire-and-forget long jobs via the `background` tool: status/log/tail/kill and result re-injection on the agent's terms. |
+| **background-jobs** | Fire-and-forget long jobs via the `background` tool: status/log/tail/kill and result re-injection on the agent's terms. Operators get the same list/log/kill controls through `/work jobs`. |
 | **session-fleet** | Session-set heartbeat and snapshot/restore behind `/work save` and `/work load`. |
 | **speed** | Session-derived output tokens/sec behind `/work speed`. |
 | **peers** | Cross-session heartbeats, durable mailboxes, push delivery into another pi session, and the `peer_list` / `peer_send` / `peer_read` tools plus `/work peers`. |

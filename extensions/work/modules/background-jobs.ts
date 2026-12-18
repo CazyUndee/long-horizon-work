@@ -640,6 +640,53 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
 		};
 	});
 
+	const jobLine = (j: JobRecord): string =>
+		`[${j.id}] ${j.status}${j.endedAt ? ` after ${Math.round((j.endedAt - j.startedAt) / 1000)}s` : ""} exit=${j.exitCode ?? "—"} :: ${clip(scrubCommand(j.command), 100)}`;
+
+	pi.registerCommand("jobs", {
+		description: "Inspect/control background jobs (/work jobs | status | log <id> | kill <id>)",
+		getArgumentCompletions: (prefix: string) => {
+			const t = String(prefix ?? "").trimStart();
+			if (t.includes(" ")) return null;
+			const items = ["status", "log", "kill"].filter((v) => v.startsWith(t)).map((value) => ({ value, label: value }));
+			return items.length > 0 ? items : null;
+		},
+		handler: async (rawArgs: string, ctx: ExtensionContext) => {
+			const args = String(rawArgs ?? "").trim();
+			const [head, ...tail] = args.split(/\s+/);
+			const action = (head || "status").toLowerCase();
+			const cwd = safeCwd(ctx);
+			const usage = "Usage: /work jobs | status | log <id> | kill <id>";
+			if (action === "status" || action === "list") {
+				const jobs = loadJobs(cwd);
+				ctx.ui.notify(jobs.length === 0 ? "No background jobs tracked here." : jobs.map(jobLine).join("\n"), "info");
+				return;
+			}
+			if (action === "help") { ctx.ui.notify(usage, "info"); return; }
+			if (action !== "log" && action !== "kill") { ctx.ui.notify(usage, "warning"); return; }
+			const id = tail.join(" ").trim();
+			if (!id) { ctx.ui.notify(usage, "warning"); return; }
+			const target = findJob(cwd, id);
+			if (!target) { ctx.ui.notify(`No job matching '${clip(id, 80)}' (use /work jobs).`, "warning"); return; }
+			if (action === "log") {
+				const { text, total } = readLogTail(target.logFile, 4096);
+				const clean = uiSafeLog(text);
+				ctx.ui.notify(`[${target.id}] ${target.status} — ${total} bytes total:\n${clean || "(no output yet)"}`, "info");
+				return;
+			}
+			const entry = liveFor(cwd);
+			const lj = entry.jobs.get(target.id);
+			let killed = false;
+			if (lj) { try { lj.child.kill(); killed = true; } catch { /* already exiting */ } }
+			else if (target.pid) killed = tryKillPid(target.pid);
+			const jobs = loadJobs(cwd);
+			const rec = jobs.find((j) => j.id === target.id);
+			if (rec) { rec.status = "killed"; rec.endedAt = Date.now(); saveJobs(cwd, jobs); }
+			if (lj) entry.jobs.delete(target.id);
+			ctx.ui.notify(`${target.id} kill ${killed ? "sent" : "requested"} (pid ${target.pid ?? "?"}).`, killed ? "info" : "warning");
+		},
+	});
+
 	const BackgroundParams = Type.Object({
 		action: StringEnum(["start", "status", "log", "kill", "drain", "tail"] as const, {
 			description: "\"start\" a fire-and-forget job, \"status\" lists jobs, \"log\" reads one job's output tail, \"kill\" stops a running job, \"drain\" blocks until all tracked jobs finish (bounded), \"tail\" follows one job until it exits.",
@@ -691,8 +738,7 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
 		) {
 			const cwd = safeCwd(ctx);
 
-			const summary = (j: JobRecord): string =>
-				`[${j.id}] ${j.status}${j.endedAt ? ` after ${Math.round((j.endedAt - j.startedAt) / 1000)}s` : ""} exit=${j.exitCode ?? "—"} :: ${clip(scrubCommand(j.command), 100)}`;
+			const summary = jobLine;
 
 			switch (params.action) {
 				case "start": {
@@ -842,6 +888,15 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
 			}
 		},
 	});
+}
+
+/** Operator UI log tail: remove ANSI/control sequences while preserving newlines. */
+function uiSafeLog(text: string, max = 4096): string {
+	const clean = String(text ?? "")
+		.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+		.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "")
+		.replace(/\r\n/g, "\n");
+	return clean.length > max ? clean.slice(-max) : clean;
 }
 
 /** Belt-and-braces pid kill for jobs whose child object is gone (reload). */

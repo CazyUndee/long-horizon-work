@@ -23,7 +23,7 @@ either the live `extensions/work/modules/` tree or the package
 
 - `node tests/work-battery.mjs` - **9 passed / 0 failed**
 - `node tests/peers-battery.mjs` - **9 passed / 0 failed**
-- `node tests/bg-battery.mjs` - **92 passed / 0 failed**
+- `node tests/bg-battery.mjs` - **97 passed / 0 failed**
 - `node tests/suite.mjs` - **113 passed / 0 failed**
   (the package-mirror gate skips inside the package by design)
 - `node tests/holder-battery.mjs` - **5/5**

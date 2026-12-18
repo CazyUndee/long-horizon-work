@@ -65,7 +65,7 @@ async function pollTo(fn, ms, desc) {
 
 async function freshHarness() {
 	const CWD = fs.mkdtempSync(path.join(os.tmpdir(), "bg-jobs-"));
-	const tools = {}, handlers = {}, sends = [], notifications = [];
+	const tools = {}, handlers = {}, commands = {}, sends = [], notifications = [];
 	const fakeCtx = {
 		hasUI: true, mode: "tui", isIdle: () => true, cwd: CWD,
 		ui: { notify: (m) => notifications.push(String(m)) },
@@ -74,7 +74,7 @@ async function freshHarness() {
 	const pi = {
 		on: (e, fn) => { (handlers[e] ??= []).push(fn); return () => {}; },
 		registerTool: (t) => { tools[t.name] = t; },
-		registerCommand: () => {}, registerEntryRenderer: () => {}, registerShortcut: () => {}, registerFlag: () => {},
+		registerCommand: (n, o) => { commands[n] = o; }, registerEntryRenderer: () => {}, registerShortcut: () => {}, registerFlag: () => {},
 		appendEntry: () => {},
 		sendMessage: (m, opts) => { sends.push({ m, opts }); },
 		sendUserMessage: () => {},
@@ -89,7 +89,7 @@ async function freshHarness() {
 		type: "agent_before_settle", outcome: "success",
 		context: { contextMessages: [] },
 	});
-	return { CWD, tools, handlers, sends, notifications, call, settle };
+	return { CWD, tools, commands, handlers, sends, notifications, fakeCtx, call, settle };
 }
 
 const run = (h, params) => h.tools.background.execute("t0", params, {
@@ -278,6 +278,29 @@ console.log("\n[9] explosive update_filter refused (pentest 2026-11-29)");
 	assert(bounded.details.ok === true, "bounded nested repeat accepted", bounded.content[0].text);
 	const plain = await run(h, { action: "start", command: "echo hi", updates: true, update_filter: "DONE|FAIL|error", on_finish: "notify" });
 	assert(plain.details.ok === true, "literal alternative filter accepted", plain.content[0].text);
+	await cleanup(h.CWD);
+}
+
+console.log("\n[10] operator /work jobs command: status, log, kill");
+{
+	const h = await freshHarness();
+	assert(typeof h.commands.jobs?.handler === "function", "jobs command registered");
+	const res = await run(h, { action: "start", command: "node -e \"setTimeout(()=>console.log('OPSLOG line'),120); setTimeout(()=>console.log('OPDONE'),5000)\"", on_finish: "notify" });
+	const id = res.details.job;
+	await pollTo(async () => (await run(h, { action: "log", job: id })).content[0].text.includes("OPSLOG line"), 8000, "operator log output");
+	h.notifications.length = 0;
+	await h.commands.jobs.handler("", h.fakeCtx);
+	assert(h.notifications.some((m) => m.includes(id) && m.includes("running")), "bare /work jobs lists the running job: " + h.notifications.join("|").slice(0, 200));
+	h.notifications.length = 0;
+	await h.commands.jobs.handler("log " + id.slice(0, -2), h.fakeCtx);
+	assert(h.notifications.some((m) => m.includes("OPSLOG line")), "/work jobs log resolves a unique prefix and shows output: " + h.notifications.join("|").slice(0, 220));
+	h.notifications.length = 0;
+	await h.commands.jobs.handler("kill " + id, h.fakeCtx);
+	assert(h.notifications.some((m) => /kill sent/.test(m)), "/work jobs kill reports sent: " + h.notifications.join("|"));
+	await pollTo(async () => (await run(h, { action: "status" })).content[0].text.includes("killed"), 8000, "killed status after operator kill");
+	h.notifications.length = 0;
+	await h.commands.jobs.handler("wat", h.fakeCtx);
+	assert(h.notifications.some((m) => /Usage: \/work jobs/.test(m)), "bad jobs action prints usage");
 	await cleanup(h.CWD);
 }
 

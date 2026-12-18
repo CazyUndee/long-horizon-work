@@ -55,6 +55,7 @@ const COMMAND_HELP: Record<string, string> = {
 	goal: "goals, diary, tasks, inbox, sessions, daemon, fleet reports",
 	save: "snapshot all open pi sessions",
 	load: "restore a saved session snapshot",
+	jobs: "background jobs: list | status | log <id> | kill <id>",
 	speed: "show average output tokens/sec for the current model",
 	deepaigate: "DeepAI gateway: status | start | stop | log",
 	peers: "peer sessions: list | send <target> <message> | name <name>",

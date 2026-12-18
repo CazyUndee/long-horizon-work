@@ -142,6 +142,7 @@ try {
 		assert(help.includes("/work " + name) || (name === "goal" && help.includes("/work goal")), "help lists " + name);
 	}
 	assert(help.includes("/work goal fleet"), "help explains the goal-fleet collision");
+	assert(help.includes("/work jobs"), "help lists the operator background-jobs command");
 	ok("/work help lists every module and the explicit goal fleet form");
 
 	const direct = await call("status");
@@ -153,6 +154,8 @@ try {
 	assert(explicit === direct, "explicit /work goal status matches direct /work status");
 	ok("/work status and /work goal status route to the same goal handler");
 
+	const jobsOut = await call("jobs help");
+	assert(/Usage: \/work jobs/.test(jobsOut), "/work jobs routes to background-jobs, not goal: " + jobsOut);
 	const speedOut = await call("speed");
 	assert(speedOut.includes("No model is selected"), "/work speed routes to speed, not goal: " + speedOut);
 	const fleetOut = await call("fleet");
