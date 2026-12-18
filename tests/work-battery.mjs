@@ -10,7 +10,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
 
 const _installRoot = os.homedir() + "/.pi/agent/install";
@@ -223,6 +223,9 @@ try {
 		assert(!attack.headers.get("access-control-allow-origin"), "cross-origin POST response must have no CORS allow-origin");
 		const noOrigin = await fetch(gwBase + "/healthz", { signal: AbortSignal.timeout(1500) });
 		assert(noOrigin.status === 200, "non-browser localhost health remains available, got " + noOrigin.status);
+		const stopGood = spawnSync(process.execPath, [gwScript, "stop", "--state-dir", path.join(temp, "deepai"), "--port", String(gwPort)], { encoding: "utf8", timeout: 20000, windowsHide: true });
+		const stopGoodOut = String(stopGood.stdout || "") + String(stopGood.stderr || "");
+		assert(stopGood.status === 0 && /stopped pid/.test(stopGoodOut), "verified gateway identity still stops cleanly: " + stopGoodOut.trim().slice(0, 200));
 	} finally {
 		try { gwChild.kill(); } catch {}
 		await new Promise((r) => { const timer = setTimeout(r, 1500); gwChild.once("exit", () => { clearTimeout(timer); r(); }); });
@@ -242,6 +245,25 @@ try {
 	assert(Buffer.byteLength(boundedTail) <= 4096, "bounded tail stays within byte budget");
 	assert(/no log at/.test(deepaigateModule.tailTextFromFile(path.join(temp, "missing.log"), 5)), "missing log remains a clean message");
 	ok("deepaigate: log view reads a bounded tail, old head never loaded");
+
+	// Reliability boundary: a stale gateway.pid can be recycled to an unrelated process.
+	// stop must verify the OS command line and leave that process alive.
+	const staleState = path.join(temp, "stale-gateway-state");
+	fs.mkdirSync(staleState, { recursive: true });
+	const dummy = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", windowsHide: true });
+	const dummyAlive = () => { try { process.kill(dummy.pid, 0); return true; } catch { return false; } };
+	try {
+		fs.writeFileSync(path.join(staleState, "gateway.pid"), String(dummy.pid));
+		const refused = spawnSync(process.execPath, [gwScript, "stop", "--state-dir", staleState, "--port", String(gwPort)], { encoding: "utf8", timeout: 20000, windowsHide: true });
+		const refusedOut = String(refused.stdout || "") + String(refused.stderr || "");
+		assert(dummyAlive(), "unrelated process must remain alive after stale-pid stop");
+		assert(refused.status === 1, "stale-pid stop exits nonzero: " + refusedOut.trim().slice(0, 200));
+		assert(/not this gateway|refused to stop/i.test(refusedOut), "stop explains identity refusal: " + refusedOut.trim().slice(0, 220));
+		assert(!fs.existsSync(path.join(staleState, "gateway.pid")), "stale pid file is cleared after refusal");
+	} finally {
+		try { dummy.kill(); } catch {}
+	}
+	ok("deepaigate: stale gateway.pid cannot kill an unrelated recycled process");
 
 	console.log("\nWORK BATTERY: " + passed + " passed, 0 failed");
 } catch (error) {

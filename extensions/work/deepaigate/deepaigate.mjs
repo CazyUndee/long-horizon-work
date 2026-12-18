@@ -64,7 +64,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -674,12 +674,48 @@ async function cmdStart() {
   say(`log: ${has('no-log') ? '(off)' : LOG_FILE}`);
 }
 
+function processCommandLine(pid) {
+  try {
+    if (process.platform === 'linux') {
+      return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim();
+    }
+    if (process.platform === 'darwin') {
+      const r = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 5000 });
+      return r.status === 0 ? String(r.stdout || '').trim() : '';
+    }
+    if (process.platform === 'win32') {
+      const r = spawnSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${Math.floor(pid)}" | Select-Object -ExpandProperty CommandLine)`,
+      ], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+      return r.status === 0 ? String(r.stdout || '').trim() : '';
+    }
+  } catch { /* fail closed below */ }
+  return '';
+}
+
 function cmdStop() {
   const pid = readPid();
   if (!pid) { say('no gateway pid recorded'); process.exitCode = 1; return; }
   if (!alive(pid)) {
     try { fs.unlinkSync(PID_FILE); } catch { /* ignore */ }
     say(`pid ${pid} is not running (stale pid file cleared)`);
+    return;
+  }
+  // A pid file can survive a crash/reboot while the OS recycles the pid for an
+  // unrelated process. Never signal it until its command line proves it is this
+  // gateway script; if identity cannot be read, fail closed and leave the file.
+  const commandLine = processCommandLine(pid);
+  if (!commandLine) {
+    say(`pid ${pid} is running but its command line could not be verified; refusing to stop it (pid file left: ${PID_FILE})`);
+    process.exitCode = 1;
+    return;
+  }
+  const marker = path.basename(SELF).toLowerCase();
+  if (!commandLine.toLowerCase().includes(marker)) {
+    try { fs.unlinkSync(PID_FILE); } catch { /* ignore */ }
+    say(`pid ${pid} is not this gateway; refused to stop an unrelated process (stale pid file cleared)`);
+    process.exitCode = 1;
     return;
   }
   try { process.kill(pid, 'SIGTERM'); } catch (error) { say(`could not stop pid ${pid}: ${error.message}`); process.exitCode = 1; return; }
