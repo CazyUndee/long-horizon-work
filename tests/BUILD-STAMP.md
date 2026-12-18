@@ -21,7 +21,7 @@ either the live `extensions/work/modules/` tree or the package
 
 ## Gates measured on this tree (package layout)
 
-- `node tests/work-battery.mjs` - **7 passed / 0 failed**
+- `node tests/work-battery.mjs` - **8 passed / 0 failed**
 - `node tests/peers-battery.mjs` - **9 passed / 0 failed**
 - `node tests/bg-battery.mjs` - **92 passed / 0 failed**
 - `node tests/suite.mjs` - **113 passed / 0 failed**

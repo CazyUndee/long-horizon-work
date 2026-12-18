@@ -319,6 +319,18 @@ function atomicWrite(filePath: string, content: string): void {
 	try {
 		fs.renameSync(tmp, filePath);
 	} catch (err) {
+		// Windows AV/search can briefly hold the destination (EPERM/EBUSY). Retry
+		// briefly, then use the same direct-write fallback as goal.ts atomicWrite
+		// so the job poller never crashes or loses the record on a transient lock.
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code === "EPERM" || code === "EEXIST" || code === "EACCES" || code === "EBUSY") {
+			for (let i = 0; i < 5; i++) {
+				try { fs.renameSync(tmp, filePath); return; }
+				catch { const end = Date.now() + 10; while (Date.now() < end) {} }
+			}
+			try { fs.copyFileSync(tmp, filePath); } finally { try { fs.unlinkSync(tmp); } catch { /* best effort */ } }
+			return;
+		}
 		try { fs.unlinkSync(tmp); } catch { /* best effort */ }
 		throw err;
 	}

@@ -673,8 +673,8 @@ const sections = {
     } catch (e) {
       assert(false, "work battery failed: " + String(e.stdout ?? "").slice(-500) + String(e.stderr ?? "").slice(-500));
     }
-    assert(out.includes("WORK BATTERY: 7 passed, 0 failed"), "work battery 7/7: " + out.trim().split(String.fromCharCode(10)).pop());
-    ok("work battery: one entry + /work, all tools/events, routing, fleet collision, completions, gateway origin guard");
+    assert(out.includes("WORK BATTERY: 8 passed, 0 failed"), "work battery 8/8: " + out.trim().split(String.fromCharCode(10)).pop());
+    ok("work battery: one entry + /work, all tools/events, routing, fleet collision, completions, gateway origin guard, bounded log tail");
   },
 
   "pidcheck: no leaked fixture processes": async () => {
@@ -2366,16 +2366,19 @@ const sections = {
       fs.writeFileSync(sessFile, JSON.stringify({ type: "session", cwd: h.CWD }) + NL
         + JSON.stringify({ type: "custom", customType: "tool", data: { junk: "x".repeat(500) } }) + NL
         + goalLine("active", 2) + NL);
+      const pinRow = (text) => String(text).split(/\r?\n/).find((line) => line.includes("gstate615-pin")) ?? "";
       const first = await render();
-      assert(/gstate615-pin/.test(first), "the pinned workspace renders: " + first.slice(0, 160));
-      assert(/2 cycles|2 cycle/.test(first), "its continuations come from the goal entry: " + first.slice(0, 200));
+      const firstRow = pinRow(first);
+      assert(firstRow.length > 0, "the pinned workspace renders: " + first.slice(0, 160));
+      assert(/2 cycles|2 cycle/.test(firstRow), "its continuations come from the goal entry: " + firstRow.slice(0, 200));
 
       // append a NEWER goal entry; after the walk's TTL the new state must be what renders
       fs.appendFileSync(sessFile, goalLine("paused", 7) + NL);
       await new Promise((r) => setTimeout(r, 1700)); // > WORKSPACE_TTL_MS (1500)
       const second = await render();
-      assert(/7 cycles|7 cycle/.test(second), "the cache follows the file (new continuations render): " + second.slice(0, 240));
-      assert(!/2 cycles|2 cycle/.test(second), "and the stale state is gone");
+      const secondRow = pinRow(second);
+      assert(/7 cycles|7 cycle/.test(secondRow), "the cache follows the file (new continuations render): " + secondRow.slice(0, 240));
+      assert(!/2 cycles|2 cycle/.test(secondRow), "and the stale state is gone from the pinned row: " + secondRow.slice(0, 240));
     } finally {
       fs.rmSync(pinDir, { recursive: true, force: true });
     }

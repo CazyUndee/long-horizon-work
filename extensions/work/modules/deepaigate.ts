@@ -127,13 +127,45 @@ function describe(h: Health | null): string {
 	return `deepai gateway up: ${bits.join(" ")}`;
 }
 
-function tailLog(lines = 15): string {
+const LOG_TAIL_BYTES = 64 * 1024;
+
+/** Read only the newest bounded tail of a log file. The gateway log grows for
+ * the lifetime of the daemon; /work deepaigate log must not read or split the
+ * whole file. Exported for the regression battery. */
+export function tailTextFromFile(filePath: string, lines = 15, maxBytes = LOG_TAIL_BYTES): string {
+	let fd: number | undefined;
 	try {
-		const text = fs.readFileSync(LOG_FILE, "utf8").trimEnd().split(/\r?\n/);
-		return text.slice(-lines).join("\n");
+		fd = fs.openSync(filePath, "r");
+		const size = fs.fstatSync(fd).size;
+		const start = Math.max(0, size - Math.max(1, Math.floor(maxBytes)));
+		const length = size - start;
+		let buf = Buffer.alloc(length);
+		let read = 0;
+		while (read < length) {
+			const n = fs.readSync(fd, buf, read, length - read, start + read);
+			if (n <= 0) break;
+			read += n;
+		}
+		if (read < length) buf = buf.subarray(0, read);
+		let text = buf.toString("utf8");
+		if (start > 0) {
+			// The window may begin mid-line (or mid UTF-8 code point): discard that
+			// partial first line so the rendered tail contains complete records only.
+			const nl = text.indexOf("\n");
+			text = nl >= 0 ? text.slice(nl + 1) : text.replace(/^\uFFFD+/, "");
+		}
+		return text.trimEnd().split(/\r?\n/).slice(-Math.max(1, Math.floor(lines))).join("\n");
 	} catch {
-		return `no log at ${LOG_FILE}`;
+		return `no log at ${filePath}`;
+	} finally {
+		if (fd !== undefined) {
+			try { fs.closeSync(fd); } catch { /* best effort */ }
+		}
 	}
+}
+
+function tailLog(lines = 15): string {
+	return tailTextFromFile(LOG_FILE, lines);
 }
 
 export default function (pi: ExtensionAPI) {

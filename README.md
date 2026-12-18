@@ -73,7 +73,7 @@ not separate top-level extensions and do not register extra slash commands.
 | **speed** | Session-derived output tokens/sec behind `/work speed`. |
 | **peers** | Cross-session heartbeats, durable mailboxes, push delivery into another pi session, and the `peer_list` / `peer_send` / `peer_read` tools plus `/work peers`. |
 | **fleet** | Multi-agent orchestration: manager role, worker slots and worktrees, task/steer/kill/abort, patch queue, checks/review/merge pipeline, validation and bisect, mail and forum tools, and `/work fleet`. |
-| **deepaigate** | Local DeepAI Code gateway manager and the bundled zero-dependency gateway script behind `/work deepaigate`. DeepAI models use it at `http://127.0.0.1:8787/v1`; it needs a DeepAI account key (`DEEPAI_API_KEY`, a `.env`, or the app's secret store). Extension-managed gateways start with `--no-cors` and reject browser-origin requests, so a visited webpage cannot spend the local account. |
+| **deepaigate** | Local DeepAI Code gateway manager and the bundled zero-dependency gateway script behind `/work deepaigate`. DeepAI models use it at `http://127.0.0.1:8787/v1`; it needs a DeepAI account key (`DEEPAI_API_KEY`, a `.env`, or the app's secret store). Extension-managed gateways start with `--no-cors` and reject browser-origin requests, so a visited webpage cannot spend the local account. The `/work deepaigate log` view reads only a bounded newest tail of the growing log. |
 
 ## Design notes
 

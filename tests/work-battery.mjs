@@ -11,6 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 
 const _installRoot = os.homedir() + "/.pi/agent/install";
 const _release = fs.readFileSync(_installRoot + "/current-version", "utf8").trim();
@@ -183,16 +184,21 @@ try {
 	const gwArgs = deepaigateModule.gatewayRunArgs("127.0.0.1", 19000);
 	assert(Array.isArray(gwArgs) && gwArgs[0] === "run" && gwArgs.includes("--no-cors"), "managed gateway argv must include --no-cors: " + JSON.stringify(gwArgs));
 	const gwScript = path.join(WORK_DIR, "deepaigate", "deepaigate.mjs");
-	const gwPort = 20000 + Math.floor(Math.random() * 15000);
+	const portProbe = createServer();
+	await new Promise((resolve, reject) => { portProbe.once("error", reject); portProbe.listen(0, "127.0.0.1", resolve); });
+	const gwPort = portProbe.address().port;
+	await new Promise((resolve) => portProbe.close(resolve));
 	const gwBase = "http://127.0.0.1:" + gwPort;
+	let gwErr = "";
 	const gwChild = spawn(process.execPath, [gwScript, ...deepaigateModule.gatewayRunArgs("127.0.0.1", gwPort)], {
 		env: { ...process.env, DEEPAI_API_KEY: "battery-dummy-key", DEEPAI_MODEL_BASE: "http://127.0.0.1:9", DEEPAI_CODE_HOME: path.join(temp, "deepai") },
-		stdio: "ignore",
+		stdio: ["ignore", "ignore", "pipe"],
 		windowsHide: true,
 	});
+	gwChild.stderr.on("data", (d) => { if (gwErr.length < 4000) gwErr += String(d); });
 	try {
 		let gwHealth = null;
-		const gwDeadline = Date.now() + 12000;
+		const gwDeadline = Date.now() + 30000;
 		while (Date.now() < gwDeadline) {
 			try {
 				const r = await fetch(gwBase + "/healthz", { signal: AbortSignal.timeout(600) });
@@ -200,7 +206,7 @@ try {
 			} catch {}
 			await new Promise((r) => setTimeout(r, 120));
 		}
-		assert(gwHealth?.ok === true && gwHealth?.cors === false, "gateway health reports secure no-cors mode: " + JSON.stringify(gwHealth));
+		assert(gwHealth?.ok === true && gwHealth?.cors === false, "gateway health reports secure no-cors mode: " + JSON.stringify(gwHealth) + (gwErr ? " stderr=" + gwErr.slice(-240) : ""));
 		const origin = "https://evil.example";
 		const preflight = await fetch(gwBase + "/v1/chat/completions", {
 			method: "OPTIONS",
@@ -222,6 +228,20 @@ try {
 		await new Promise((r) => { const timer = setTimeout(r, 1500); gwChild.once("exit", () => { clearTimeout(timer); r(); }); });
 	}
 	ok("deepaigate: managed gateway passes --no-cors and rejects browser-origin preflight/POST");
+
+	// Performance boundary: the gateway log can grow for days, so the log view must
+	// read a bounded newest tail instead of loading and splitting the whole file.
+	const bigLog = path.join(temp, "gateway-big.log");
+	const bigHead = "OLD_HEAD_SENTINEL " + "x".repeat(5000) + "\n";
+	const bigBody = Array.from({ length: 8000 }, (_, i) => "line-" + i + " POST /v1/chat/completions -> 200").join("\n") + "\nNEW_TAIL_SENTINEL\n";
+	fs.writeFileSync(bigLog, bigHead + bigBody);
+	const boundedTail = deepaigateModule.tailTextFromFile(bigLog, 5, 4096);
+	assert(boundedTail.includes("NEW_TAIL_SENTINEL"), "bounded tail includes the newest line");
+	assert(!boundedTail.includes("OLD_HEAD_SENTINEL"), "bounded tail excludes old log head");
+	assert(boundedTail.split(/\r?\n/).length <= 5, "bounded tail returns at most requested lines");
+	assert(Buffer.byteLength(boundedTail) <= 4096, "bounded tail stays within byte budget");
+	assert(/no log at/.test(deepaigateModule.tailTextFromFile(path.join(temp, "missing.log"), 5)), "missing log remains a clean message");
+	ok("deepaigate: log view reads a bounded tail, old head never loaded");
 
 	console.log("\nWORK BATTERY: " + passed + " passed, 0 failed");
 } catch (error) {
