@@ -10,6 +10,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { spawn } from "node:child_process";
 
 const _installRoot = os.homedir() + "/.pi/agent/install";
 const _release = fs.readFileSync(_installRoot + "/current-version", "utf8").trim();
@@ -33,6 +34,7 @@ const WORK_EXT = [
 	path.join(import.meta.dirname, "..", "work", "index.ts"),
 	path.join(import.meta.dirname, "..", "extensions", "work", "index.ts"),
 ].find((p) => fs.existsSync(p));
+const WORK_DIR = path.dirname(WORK_EXT);
 
 let passed = 0;
 function ok(msg) { passed += 1; console.log("  ok " + msg); }
@@ -173,6 +175,53 @@ try {
 	const peerComp = await work.getArgumentCompletions("peers s");
 	assert(Array.isArray(peerComp) && peerComp.some((i) => i.value === "peers send"), "peer nested completion preserves prefix: " + JSON.stringify(peerComp));
 	ok("/work completions are namespaced and preserve explicit goal/peers prefixes");
+
+	// DeepAI gateway boundary: extension-managed instances serve pi only. A browser
+	// Origin must be rejected (not merely ignored) so a visited site cannot blind-POST
+	// to the credentialed localhost gateway and spend the account.
+	const deepaigateModule = await jiti.import(path.join(WORK_DIR, "modules", "deepaigate.ts"));
+	const gwArgs = deepaigateModule.gatewayRunArgs("127.0.0.1", 19000);
+	assert(Array.isArray(gwArgs) && gwArgs[0] === "run" && gwArgs.includes("--no-cors"), "managed gateway argv must include --no-cors: " + JSON.stringify(gwArgs));
+	const gwScript = path.join(WORK_DIR, "deepaigate", "deepaigate.mjs");
+	const gwPort = 20000 + Math.floor(Math.random() * 15000);
+	const gwBase = "http://127.0.0.1:" + gwPort;
+	const gwChild = spawn(process.execPath, [gwScript, ...deepaigateModule.gatewayRunArgs("127.0.0.1", gwPort)], {
+		env: { ...process.env, DEEPAI_API_KEY: "battery-dummy-key", DEEPAI_MODEL_BASE: "http://127.0.0.1:9", DEEPAI_CODE_HOME: path.join(temp, "deepai") },
+		stdio: "ignore",
+		windowsHide: true,
+	});
+	try {
+		let gwHealth = null;
+		const gwDeadline = Date.now() + 12000;
+		while (Date.now() < gwDeadline) {
+			try {
+				const r = await fetch(gwBase + "/healthz", { signal: AbortSignal.timeout(600) });
+				if (r.ok) { gwHealth = await r.json(); break; }
+			} catch {}
+			await new Promise((r) => setTimeout(r, 120));
+		}
+		assert(gwHealth?.ok === true && gwHealth?.cors === false, "gateway health reports secure no-cors mode: " + JSON.stringify(gwHealth));
+		const origin = "https://evil.example";
+		const preflight = await fetch(gwBase + "/v1/chat/completions", {
+			method: "OPTIONS",
+			headers: { Origin: origin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" },
+		});
+		assert(preflight.status === 403, "browser preflight must be rejected, got " + preflight.status);
+		assert(!preflight.headers.get("access-control-allow-origin"), "rejected preflight must not advertise wildcard CORS");
+		const attack = await fetch(gwBase + "/v1/chat/completions", {
+			method: "POST",
+			headers: { Origin: origin, "Content-Type": "application/json" },
+			body: JSON.stringify({ model: "glm-5.3-flash", messages: [{ role: "user", content: "battery" }] }),
+		});
+		assert(attack.status === 403, "cross-origin POST must fail before parsing or upstream work, got " + attack.status);
+		assert(!attack.headers.get("access-control-allow-origin"), "cross-origin POST response must have no CORS allow-origin");
+		const noOrigin = await fetch(gwBase + "/healthz", { signal: AbortSignal.timeout(1500) });
+		assert(noOrigin.status === 200, "non-browser localhost health remains available, got " + noOrigin.status);
+	} finally {
+		try { gwChild.kill(); } catch {}
+		await new Promise((r) => { const timer = setTimeout(r, 1500); gwChild.once("exit", () => { clearTimeout(timer); r(); }); });
+	}
+	ok("deepaigate: managed gateway passes --no-cors and rejects browser-origin preflight/POST");
 
 	console.log("\nWORK BATTERY: " + passed + " passed, 0 failed");
 } catch (error) {

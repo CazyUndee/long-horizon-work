@@ -481,6 +481,13 @@ const started = Date.now();
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url ?? '/', 'http://localhost');
   const route = url.pathname.replace(/(.)\/+$/, '$1');
+  // Secure mode is not merely "omit response headers": reject browser-origin
+  // requests outright so a page cannot blind-POST to the credentialed localhost
+  // service (no-cors fetch) and spend the account without being able to read a reply.
+  if (!CORS && request.headers.origin) {
+    response.setHeader('Cache-Control', 'no-store');
+    return failure(response, 403, 'Browser-origin requests are disabled (gateway started with --no-cors).', 'browser_origin_forbidden');
+  }
   if (CORS) {
     response.setHeader('Access-Control-Allow-Origin', '*');
     response.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,X-Session-Affinity,X-Api-Key');
@@ -508,6 +515,7 @@ const server = http.createServer(async (request, response) => {
         checkIn: checkIn?.info ?? null,
         models: count,
         gatewayAuth: Boolean(GATEWAY_TOKEN),
+        cors: CORS,
         strictModel: STRICT_MODEL,
         uptime: Math.floor((Date.now() - started) / 1000),
       });

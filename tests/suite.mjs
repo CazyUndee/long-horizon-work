@@ -673,8 +673,8 @@ const sections = {
     } catch (e) {
       assert(false, "work battery failed: " + String(e.stdout ?? "").slice(-500) + String(e.stderr ?? "").slice(-500));
     }
-    assert(out.includes("WORK BATTERY: 6 passed, 0 failed"), "work battery 6/6: " + out.trim().split(String.fromCharCode(10)).pop());
-    ok("work battery: one entry + /work, all tools/events, routing, fleet collision, completions");
+    assert(out.includes("WORK BATTERY: 7 passed, 0 failed"), "work battery 7/7: " + out.trim().split(String.fromCharCode(10)).pop());
+    ok("work battery: one entry + /work, all tools/events, routing, fleet collision, completions, gateway origin guard");
   },
 
   "pidcheck: no leaked fixture processes": async () => {

@@ -33,12 +33,20 @@ const SCRIPT =
 const STATE_DIR = process.env.DEEPAI_CODE_HOME ?? path.join(os.homedir(), ".deepai-code");
 const LOG_FILE = path.join(STATE_DIR, "logs", "gateway.log");
 
+/** Extension-managed gateways serve pi only, never browser pages. `--no-cors`
+ * denies requests carrying an Origin header and removes wildcard CORS headers,
+ * closing the localhost CSRF path where any visited site could spend the key. */
+export function gatewayRunArgs(host: string, port: number): string[] {
+	return ["run", "--host", host, "--port", String(port), "--no-cors"];
+}
+
 type Health = {
 	ok?: boolean;
 	signedIn?: boolean;
 	lane?: string | number;
 	models?: number;
 	gatewayAuth?: boolean;
+	cors?: boolean;
 };
 
 async function health(timeoutMs = 1500): Promise<Health | null> {
@@ -58,7 +66,7 @@ async function spawnDetached(): Promise<{ ok: boolean; error?: string }> {
 		const fd = fs.openSync(LOG_FILE, "a");
 		const child = spawn(
 			process.execPath,
-			[SCRIPT, "run", "--host", HOST, "--port", String(PORT)],
+			[SCRIPT, ...gatewayRunArgs(HOST, PORT)],
 			{
 				detached: true,
 				stdio: ["ignore", fd, fd],
@@ -114,6 +122,8 @@ function describe(h: Health | null): string {
 	const bits = [`${BASE}/v1`, `signedIn=${h.signedIn}`];
 	if (h.lane !== undefined) bits.push(`lane=${h.lane}`, `models=${h.models ?? "?"}`);
 	if (h.gatewayAuth) bits.push("token=on");
+	if (h.cors === false) bits.push("browser-origins=denied");
+	else bits.push("browser-origins=ALLOWED (restart gateway to apply --no-cors)");
 	return `deepai gateway up: ${bits.join(" ")}`;
 }
 
@@ -165,7 +175,7 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 			const h = await health();
-			ctx.ui.notify(describe(h), h?.ok ? "info" : "warning");
+			ctx.ui.notify(describe(h), h?.ok && h.cors !== false ? "warning" : h?.ok ? "info" : "warning");
 		},
 	});
 }
