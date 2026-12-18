@@ -2739,7 +2739,24 @@ const sections = {
     for (const bad of ["x" + String.fromCharCode(38) + "calc", "a;b", "a|b", "a`b", "$(x)", "x^y", "x<y", "x>y", 'x"y', "x(y)", "x%PATH%y"]) {
       assert(safe(bad) === false, "metachar refused: " + JSON.stringify(bad));
     }
-    ok("session-fleet: spawnSafePath refuses every shell metacharacter class incl. % (h571: cmd expands %VAR% in shell:true)");
+    // Hardening: the no-shell wt path must be structured argv, never split strings.
+    const wtArgv = /** @type {(piExe: string, sessions: any[]) => string[]} */ (mod.wtLaunchArgv);
+    assert(typeof wtArgv === "function", "wt argc builder exported");
+    const piExe = "C:\\Program Files\\pi\\pi.exe";
+    const argv = wtArgv(piExe, [
+      { sessionFile: "C:\\My Sessions\\a.jsonl", cwd: "C:\\My Projects\\alpha", name: "bad" + String.fromCharCode(10) + "name\"x" },
+      { sessionFile: "C:\\My Sessions\\b.jsonl", cwd: "C:\\My Projects\\beta", name: null },
+      { sessionFile: "C:\\evil&calc.jsonl", cwd: "C:\\x", name: "hostile" },
+    ]);
+    assert(argv[0] === "new-tab", "first argv token is new-tab, not a duplicated wt: " + argv.slice(0, 4).join("|"));
+    assert(!argv.includes("wt"), "argv must not repeat the executable name");
+    assert(argv[2] === "bad namex", "title is single-line sanitized and quote-free: " + JSON.stringify(argv[2]));
+    assert(argv[4] === "C:\\My Projects\\alpha" && argv[5] === piExe && argv[6] === "--session" && argv[7] === "C:\\My Sessions\\a.jsonl",
+      "paths with spaces stay intact as single argv elements: " + JSON.stringify(argv.slice(3, 8)));
+    assert(argv[8] === ";" && argv[9] === "new-tab", "tabs are separated by one literal ; argv token");
+    assert(argv.filter((a) => a === "new-tab").length === 2, "exactly two valid tabs remain");
+    assert(!argv.some((a) => a.includes("evil") || a.includes("hostile")), "metacharacter session dropped before argv");
+    ok("session-fleet: spawnSafePath guards shell metas; wt argv keeps spaced paths, sanitizes titles, drops hostile records");
   },
   "task title length cap (round 45)": async (h) => {
     // Round-45 pentest: a hostile 40KB single-line title in a hand-dropped task file

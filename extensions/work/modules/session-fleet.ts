@@ -172,48 +172,56 @@ export function spawnSafePath(v: string): boolean {
 	return !/[&|;`$()<>^"%]/.test(v);
 }
 
+/** Build Windows Terminal argv without shell parsing. Every session field is one
+ * argv element, so spaces in cwd/session paths survive intact. Hostile snapshot
+ * records carrying shell metacharacters are dropped at this boundary; titles are
+ * single-line sanitized so a hand-edited snapshot cannot inject terminal controls. */
+export function wtLaunchArgv(piExe: string, sessions: SavedSession[]): string[] {
+	const args: string[] = [];
+	for (const s of sessions) {
+		if (!spawnSafePath(s.sessionFile) || !spawnSafePath(s.cwd.replace(/^"|"$/g, ""))) {
+			console.error("[session-fleet] refused session with shell metacharacters (wt): " + singleLine(s.sessionFile).slice(0, 80));
+			continue;
+		}
+		const rawTitle = s.name || path.basename(s.sessionFile, ".jsonl");
+		const title = singleLine(rawTitle, 160).replace(/"/g, "");
+		if (args.length > 0) args.push(";");
+		// No leading "wt": spawn("wt", args) already supplies the executable.
+		args.push("new-tab", "--title", title, "-d", s.cwd, piExe, "--session", s.sessionFile);
+	}
+	return args;
+}
+
 function spawnFleet(piExe: string, sessions: SavedSession[], useWt: boolean): string {
 	if (useWt) {
-		const parts: string[] = [];
-		for (const s of sessions) {
-			// Round-43 command-injection guard (wt path): session paths flow into a
-			// shell:true spawn; a path NEVER legitimately contains shell metacharacters.
-			// A heartbeat/snapshot carrying them is hostile (verified live: the injection
-			// survived singleLine + /work save into the real snapshot). Drop + warn, never spawn.
-			if (!spawnSafePath(s.sessionFile) || !spawnSafePath(s.cwd.replace(/^"|"$/g, ""))) {
-				console.error("[session-fleet] refused session with shell metacharacters (wt): " + s.sessionFile.slice(0, 80));
-				continue;
-			}
-			const title = (s.name || path.basename(s.sessionFile, ".jsonl")).replace(/"/g, "");
-			const seg = `new-tab --title "${title}" -d "${s.cwd}" "${piExe}" --session "${s.sessionFile}"`;
-			parts.push(seg);
+		const wtArgs = wtLaunchArgv(piExe, sessions);
+		if (wtArgs.length > 0) {
+			const child = spawn("wt", wtArgs, { detached: true, stdio: "ignore", windowsHide: true });
+			child.on("error", (error) => console.error("[session-fleet] wt spawn failed: " + singleLine(error.message)));
+			child.unref();
+			return `${wtArgs.filter((a) => a === "new-tab").length} Windows Terminal tabs`;
 		}
-		const full = `wt ${parts.join(" ; ")}`;
-		// Spawn wt with argv (no shell) so the ";" tokens reach wt literally;
-		// a shell would split on them and launch a separate wt window per action.
-		const wtArgs = ["wt"];
-		for (let i = 0; i < parts.length; i++) {
-			if (i > 0) wtArgs.push(";");
-			wtArgs.push(...parts[i].split(" "));
-		}
-		spawn("wt", wtArgs, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 	}
 	// fallback: one window per session
+	let started = 0;
 	for (const s of sessions) {
 		// Round-43 guard (same as the wt path): never spawn shell-metacharacter paths.
 		if (!spawnSafePath(s.sessionFile) || !spawnSafePath(s.cwd.replace(/^"|"$/g, ""))) {
-			console.error("[session-fleet] refused to spawn session with shell metacharacters: " + s.sessionFile.slice(0, 80));
+			console.error("[session-fleet] refused to spawn session with shell metacharacters: " + singleLine(s.sessionFile).slice(0, 80));
 			continue;
 		}
-		spawn(`"${piExe}" --session "${s.sessionFile}"`, {
+		const child = spawn(`"${piExe}" --session "${s.sessionFile}"`, {
 			shell: true,
 			cwd: s.cwd,
 			detached: true,
 			stdio: "ignore",
 			windowsHide: false,
-		}).unref();
+		});
+		child.on("error", (error) => console.error("[session-fleet] pi spawn failed: " + singleLine(error.message)));
+		child.unref();
+		started++;
 	}
-	return `${sessions.length} separate pi windows`;
+	return `${started} separate pi windows`;
 }
 
 /* ---------- extension ---------- */
