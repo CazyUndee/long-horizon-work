@@ -1,7 +1,7 @@
 {
 	"name": "long-horizon-work",
-	"version": "1.0.0",
-	"description": "Long-horizon work for pi: persistent goals and autonomous improve loops with durable diary memory, cross-session memory, a host task inbox, session-set save/restore, long-running job control, and a model speed meter - one package.",
+	"version": "2.0.0",
+	"description": "Long-horizon work for pi: one `work` extension and one `/work` command for persistent goals and autonomous improve loops, durable diary memory, cross-session memory, host tasks, session-set save/restore, background jobs, peer sessions, multi-agent fleet orchestration, a model speed meter, and the DeepAI gateway.",
 	"keywords": [
 		"pi-package"
 	],
@@ -14,11 +14,7 @@
 	],
 	"pi": {
 		"extensions": [
-			"extensions/goal.ts",
-			"extensions/memory.ts",
-			"extensions/background-jobs.ts",
-			"extensions/session-fleet.ts",
-			"extensions/speed.ts"
+			"extensions/work/index.ts"
 		]
 	},
 	"peerDependencies": {

@@ -3,7 +3,7 @@
  * extension through the same jiti + fake-pi harness the suite uses, builds a
  * REALISTIC corpus in a temp cwd, then times the read/render paths a session
  * actually pays for: the per-turn prompt injection, the status/footer render,
- * every /goal listing command, the diary tool's write+search, and the memory
+ * every /work goal listing command, the diary tool's write+search, and the memory
  * tool's list/search. min-of-N, because this machine's floors are the only
  * trustworthy number (3-7x swing between identical runs).
  *
@@ -32,11 +32,18 @@ const jiti = createJiti(import.meta.url, {
 });
 // Layout-agnostic (same rule as suite.mjs): live tree has ../goal.ts, the packaged
 // mirror has ../extensions/goal.ts.
-const liveExt = path.join(import.meta.dirname, "..", "goal.ts");
-const pkgExt = path.join(import.meta.dirname, "..", "extensions", "goal.ts");
-const EXT = process.env.GOAL_EXT || (fs.existsSync(liveExt) ? liveExt : pkgExt);
-const liveMem = path.join(import.meta.dirname, "..", "memory.ts");
-const MEMORY_EXT = fs.existsSync(liveMem) ? liveMem : path.join(import.meta.dirname, "..", "extensions", "memory.ts");
+const EXT = process.env.GOAL_EXT || [
+	path.join(import.meta.dirname, "..", "goal.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "goal.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "work", "modules", "goal.ts"),
+	path.join(import.meta.dirname, "..", "work", "modules", "goal.ts"),
+].find((p) => fs.existsSync(p));
+const MEMORY_EXT = [
+	path.join(import.meta.dirname, "..", "memory.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "memory.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "work", "modules", "memory.ts"),
+	path.join(import.meta.dirname, "..", "work", "modules", "memory.ts"),
+].find((p) => fs.existsSync(p));
 
 const SCALE = Number(process.env.PERF_SCALE || "1");
 const DAYS = Math.round(30 * SCALE);
@@ -167,15 +174,15 @@ await time("prompt injection (per turn)", async () => {
 	const pe = { type: "before_agent_start", messageType: "user", prompt: "x", systemPromptOptions: { sections: {}, selectedTools: [] } };
 	await h.call("before_agent_start", pe);
 });
-await time("/goal status (footer + report)", cmd("status"));
-await time("/goal tasks", cmd("tasks"));
-await time("/goal today", cmd("today"));
-await time("/goal diary", cmd("diary"));
-await time("/goal health", cmd("health"));
-await time("/goal fleet", cmd("fleet"));
-await time("/goal dashboard", cmd("dashboard"));
-await time("/goal uptime", cmd("uptime"));
-await time("/goal summary", cmd("summary"));
+await time("/work goal status (footer + report)", cmd("status"));
+await time("/work goal tasks", cmd("tasks"));
+await time("/work goal today", cmd("today"));
+await time("/work goal diary", cmd("diary"));
+await time("/work goal health", cmd("health"));
+await time("/work goal fleet", cmd("fleet"));
+await time("/work goal dashboard", cmd("dashboard"));
+await time("/work goal uptime", cmd("uptime"));
+await time("/work goal summary", cmd("summary"));
 await time("diary search (10 hits)", () => h.tools.diary.execute("s", { action: "search", query: "widget-3" }));
 await time("diary write", () => h.tools.diary.execute("w", {
 	action: "write", title: "perf probe entry", what: "w", how: "h", why: "y", kind: "work",

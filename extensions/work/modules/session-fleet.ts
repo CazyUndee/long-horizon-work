@@ -1,5 +1,5 @@
 /**
- * Session Fleet Extension — /save and /load for the set of open pi sessions.
+ * Session Fleet Extension — /work save and /work load for the set of open pi sessions.
  *
  * Problem: several pi windows are open at once (several projects / agents).
  * On quit or reboot the user wants to snapshot WHICH sessions were open,
@@ -13,9 +13,9 @@
  *     model), refreshed every 30 s and on agent_start, removed on
  *     session_shutdown. Heartbeats older than ~90 s from a dead process are
  *     pruned, so crashed instances self-clean on the next save/load.
- *   - /save  → snapshots all live heartbeats (plus this session) into
+ *   - /work save  → snapshots all live heartbeats (plus this session) into
  *              ~/.pi/agent/fleet/fleet.json; keeps a fleet-1..10 history.
- *   - /load [file] → spawns ONE Windows Terminal window with one tab per
+ *   - /work load [file] → spawns ONE Windows Terminal window with one tab per
  *              saved session (`wt new-tab -d <cwd> pi --session <file>`),
  *              skipping sessions that are already open right now. Without
  *              wt it falls back to spawning each session in its own window.
@@ -179,18 +179,24 @@ function spawnFleet(piExe: string, sessions: SavedSession[], useWt: boolean): st
 			// Round-43 command-injection guard (wt path): session paths flow into a
 			// shell:true spawn; a path NEVER legitimately contains shell metacharacters.
 			// A heartbeat/snapshot carrying them is hostile (verified live: the injection
-			// survived singleLine + /save into the real snapshot). Drop + warn, never spawn.
+			// survived singleLine + /work save into the real snapshot). Drop + warn, never spawn.
 			if (!spawnSafePath(s.sessionFile) || !spawnSafePath(s.cwd.replace(/^"|"$/g, ""))) {
 				console.error("[session-fleet] refused session with shell metacharacters (wt): " + s.sessionFile.slice(0, 80));
 				continue;
 			}
 			const title = (s.name || path.basename(s.sessionFile, ".jsonl")).replace(/"/g, "");
 			const seg = `new-tab --title "${title}" -d "${s.cwd}" "${piExe}" --session "${s.sessionFile}"`;
-			parts.push(parts.length === 0 ? seg.replace(/^new-tab /, "") : seg);
+			parts.push(seg);
 		}
 		const full = `wt ${parts.join(" ; ")}`;
-		spawn(full, { shell: true, detached: true, stdio: "ignore", windowsHide: true }).unref();
-		return full;
+		// Spawn wt with argv (no shell) so the ";" tokens reach wt literally;
+		// a shell would split on them and launch a separate wt window per action.
+		const wtArgs = ["wt"];
+		for (let i = 0; i < parts.length; i++) {
+			if (i > 0) wtArgs.push(";");
+			wtArgs.push(...parts[i].split(" "));
+		}
+		spawn("wt", wtArgs, { detached: true, stdio: "ignore", windowsHide: true }).unref();
 	}
 	// fallback: one window per session
 	for (const s of sessions) {
@@ -262,7 +268,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("save", {
-		description: "Snapshot all open pi sessions for /load",
+		description: "Snapshot all open pi sessions for /work load",
 		handler: async (_args: string, ctx: CtxLike) => {
 			ensureTimer(ctx);
 			beat(ctx);
@@ -292,12 +298,12 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("load", {
-		description: "Restore a /save snapshot as Windows Terminal tabs",
+		description: "Restore a /work save snapshot as Windows Terminal tabs",
 		handler: async (args: string, ctx: CtxLike) => {
 			const a = (args || "").trim();
 			const file = a || SNAPSHOT_FILE;
 			if (!fs.existsSync(file)) {
-				ctx.ui?.notify(a ? `No such fleet file: ${file}` : "No snapshot found. Run /save first.", "error");
+				ctx.ui?.notify(a ? `No such fleet file: ${file}` : "No snapshot found. Run /work save first.", "error");
 				return;
 			}
 			interface Snap { sessions?: SavedSession[] }

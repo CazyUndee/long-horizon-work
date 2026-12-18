@@ -12,7 +12,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const GOAL = path.join(os.homedir(), ".pi", "agent", "extensions", "goal.ts");
+const GOAL = path.join(os.homedir(), ".pi", "agent", "extensions", "work", "modules", "goal.ts");
 const NL = "\r\n";
 
 function load() {

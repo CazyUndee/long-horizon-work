@@ -21,9 +21,13 @@ const jiti = createJiti(import.meta.url, { fsCache: true, alias: {
 	"@earendil-works/pi-tui": path.join(NM, "@earendil-works/pi-tui/dist/index.js"),
 	typebox: path.join(NM, "typebox/build/index.mjs"),
 } });
-const liveExt = path.join(import.meta.dirname, "..", "goal.ts");
-const pkgExt = path.join(import.meta.dirname, "..", "extensions", "goal.ts");
-const EXT = process.env.GOAL_EXT || (fs.existsSync(liveExt) ? liveExt : pkgExt);
+const candidates = [
+	path.join(import.meta.dirname, "..", "goal.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "goal.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "work", "modules", "goal.ts"),
+	path.join(import.meta.dirname, "..", "work", "modules", "goal.ts"),
+];
+const EXT = process.env.GOAL_EXT || candidates.find((p) => fs.existsSync(p));
 process.chdir(cwd);
 const handlers = {};
 const fakeCtx = { hasUI: false, mode: "tui", isIdle: () => true, cwd, ui: { notify: () => {}, setStatus: () => {}, theme: { fg: (c, t) => t, bg: (c, t) => t, bold: (t) => t } }, sessionManager: { getBranch: () => [] } };

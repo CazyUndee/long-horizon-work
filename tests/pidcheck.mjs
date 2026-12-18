@@ -102,7 +102,7 @@ import {
 const HARNESS_DIR = String(import.meta.dirname ?? "");
 
 // Path ALIASES (cycle 40): the harness directory can be spelled differently by different
-// callers - an 8.3 short name ("ROONE~1.DES"), a junction, or a symlinked checkout. Comparing
+// callers - an 8.3 short name ("USER~1.DOM"), a junction, or a symlinked checkout. Comparing
 // one spelling made fixtures invisible whenever the tool and the fixture disagreed. The
 // canonical form is resolved once, here, so the pure core can stay free of fs.
 const HARNESS_ALIASES = (() => {

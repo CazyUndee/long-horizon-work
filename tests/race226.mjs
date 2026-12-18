@@ -6,6 +6,11 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+const GOAL_EXT = [
+	path.join(import.meta.dirname, "..", "extensions", "work", "modules", "goal.ts"),
+	path.join(import.meta.dirname, "..", "work", "modules", "goal.ts"),
+	path.join(os.homedir(), ".pi/agent/extensions/work/modules/goal.ts"),
+].find((p) => fs.existsSync(p));
 
 const CWD = fs.mkdtempSync(path.join(os.tmpdir(), "race226-"));
 const CHILD = `
@@ -22,7 +27,7 @@ const jiti = createJiti(import.meta.url, { fsCache: true, alias: {
 }});
 const CWD = process.argv[2];
 process.chdir(CWD);
-const mod = await jiti.import(os.homedir() + "/.pi/agent/extensions/goal.ts");
+const mod = await jiti.import(${JSON.stringify(GOAL_EXT)});
 const tools = {};
 const pi = { on: () => () => {}, registerCommand: () => {}, registerTool: (d) => { if (d?.name) tools[d.name] = d; },
   registerEntryRenderer: () => {}, registerShortcut: () => {}, registerFlag: () => {},
@@ -67,7 +72,7 @@ const jiti = createJiti(import.meta.url, { fsCache: true, alias: {
   typebox: NM + "/typebox/build/index.mjs",
 }});
 process.chdir(CWD);
-const mod = await jiti.import(os.homedir() + "/.pi/agent/extensions/goal.ts");
+const mod = await jiti.import(GOAL_EXT);
 const tools2 = {};
 const pi2 = { on: () => () => {}, registerCommand: () => {}, registerTool: (d) => { if (d?.name) tools2[d.name] = d; },
   registerEntryRenderer: () => {}, registerShortcut: () => {}, registerFlag: () => {},

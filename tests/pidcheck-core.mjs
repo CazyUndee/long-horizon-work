@@ -72,7 +72,7 @@ const VALUE_FLAGS = new Set([
 ]);
 const INLINE_EVAL_FLAGS = new Set(["-e", "--eval", "-p", "--print"]);
 
-// An 8.3 short name keeps its extension INSIDE the segment ("ROONE~1.DES", "PC-ALI~1"), so the
+// An 8.3 short name keeps its extension INSIDE the segment ("USER~1.DOM", "PC-ALI~1"), so the
 // pattern must allow anything after ~<digit> up to the separator - an earlier version only
 // allowed [0-9a-z]+ and therefore matched none of the names it existed to detect, silently
 // disabling the whole alias path. Exported because the battery must test the REAL pattern, not a
@@ -111,7 +111,7 @@ export function scriptToken(cmd) {
 export function isFixture(name, cmd, harnessDir, dirAliases = [], canonical = null) {
   const raw = String(cmd ?? "");
   // Path ALIASES (cycle 40): the same directory can appear as a long path, an 8.3 short
-  // name ("ROONE~1.DES"), or through a junction/symlink. Comparing one spelling made a
+  // name ("USER~1.DOM"), or through a junction/symlink. Comparing one spelling made a
   // fixture invisible whenever the tool and the fixture disagreed on spelling. Callers pass
   // every accepted prefix; the core stays pure (no fs) and does the comparison.
   const dirs = [norm(harnessDir), ...dirAliases.map(norm)]
@@ -128,7 +128,7 @@ export function isFixture(name, cmd, harnessDir, dirAliases = [], canonical = nu
   // the directory in an argument or a flag value.
   // Compare in every spelling we know: the raw token, and its canonical form when the
   // caller supplies a resolver. This matters because a path can be HYBRID - the temp dir
-  // on this host is itself an 8.3 alias ("ROONE~1.DES") while the leaf is long, so neither
+  // on this host is itself an 8.3 alias ("USER~1.DOM") while the leaf is long, so neither
   // the raw nor the canonical directory spelling matches a naive prefix test.
   // Compare the raw spelling first, and only reach for the canonical form when an 8.3 short
   // name is actually in play on either side. Canonicalising unconditionally costs a realpath

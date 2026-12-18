@@ -1,52 +1,90 @@
 # long-horizon-work
 
-A [pi](https://pi.dev) package for long-horizon work: everything an agent needs to run for
-hours to days without an operator — persistent goals and autonomous improvement loops, durable
-diary memory, cross-session memory, a host task inbox, detached fleets of agent workers,
-long-running job control, and speed telemetry.
+A [pi](https://pi.dev) package for long-horizon work: one extension, one base command.
+
+`work` bundles goals and autonomous improve loops, durable diary memory, user-global memory,
+host tasks, background jobs, session-set save/restore, peer messaging, multi-agent fleet
+orchestration, speed telemetry, and the DeepAI gateway behind:
+
+```
+/work
+```
+
+Tools keep their existing names (`goal`, `diary`, `memory`, `background`, `peer_*`,
+`fleet_*`, etc.), and state directories are unchanged.
 
 ## Quickstart
 
-After `pi install`, just talk to pi - or use the slash commands:
+After `pi install`, use `/work`:
 
 ```
-/goal loop continuously improve my codebase - one verified improvement per cycle
+/work loop continuously improve my codebase - one verified improvement per cycle
+/work status
+/work today
+/work diary <query>
+/work help
 ```
 
-That's it: the goal survives compaction and restarts; the loop records a diary
-entry every cycle, hands you host-tasks in `~/goal-inbox/` (bell + OSC 777
-notifications), and never self-stops - pause it with `/goal pause`, check it
-with `/goal status`, see all workspaces at once with `/goal fleet`, get the
-morning briefing with `/goal today`, and take the whole thing away as one file
-with `/goal export` (markdown or `--json`, scrubbed, size-capped).
+A single-shot goal is just `/work <text>`, e.g. `/work refactor the auth module and add tests`.
+Pause with `/work pause`, resume with `/work resume`, inspect everything with `/work dashboard`,
+or export a scrubbed report with `/work export`.
 
-Single-shot goals work too: `/goal refactor the auth module and add tests`.
+## Command map
+
+| Command | Purpose |
+|---|---|
+| `/work ...` | Goal command or new goal mandate; bare `/work` shows goal status. |
+| `/work goal ...` | Explicit goal form, including `/work goal fleet` (the cross-workspace goal fleet report). |
+| `/work save` | Snapshot all open pi sessions. |
+| `/work load [file]` | Restore a saved session snapshot as tabs/windows. |
+| `/work speed` | Average output tokens/sec for the current model. |
+| `/work deepaigate [status\|start\|stop\|log]` | Manage the local DeepAI OpenAI-compatible gateway on `127.0.0.1:8787`. |
+| `/work peers [list\|send <target> <message>\|name <name>]` | Cross-session peer mailboxes. |
+| `/work fleet [start\|stop\|status\|init\|lock\|unlock\|watch]` | Multi-agent fleet manager control panel. |
+| `/work help` | List the available commands. |
+
+The one intentional collision is `fleet`: `/work fleet ...` controls the multi-agent manager,
+while `/work goal fleet ...` is the goal system's cross-workspace report. Every other goal
+subcommand works directly under `/work` (for example `/work fleet` is the manager, while
+`/work tasks`, `/work inbox`, `/work health`, and `/work workspaces` go to the goal system).
+
+### Migrating from the old top-level commands
+
+| Old | New |
+|---|---|
+| `/goal ...` | `/work ...` or `/work goal ...` |
+| `/save`, `/load` | `/work save`, `/work load` |
+| `/speed` | `/work speed` |
+| `/deepaigate ...` | `/work deepaigate ...` |
+| `/peers ...` | `/work peers ...` |
+| `/fleet ...` | `/work fleet ...` |
 
 ## What's inside
 
-Five extensions, one package:
+The package manifest loads one entry point, `extensions/work/index.ts`. Its internal modules are
+not separate top-level extensions and do not register extra slash commands.
 
-| Extension | What it does |
+| Module | What it provides |
 |---|---|
-| **goal.ts** | The `/goal` system: single-shot goals and open-ended `improve` loops (`/goal loop <mandate>`), focus rotation (hardening → pentest → performance → reliability → capability → quality), pause/resume/cycles/summary/dashboard/health/doctor, cross-workspace `fleet` views with staleness verdicts, `today` morning briefing, `uptime` overnight verdict, `journal`/`notes` reads, session browser, a host task inbox with bell + OSC 777 notifications, and a detached daemon holder. Plus the `diary` tool — the loop's durable memory across compactions (write/search/amend; every cycle records what/how/why). |
-| **memory.ts** | A persistent user-global memory file: facts, lessons, project paths, hardware quirks — searchable and indexed across sessions. |
-| **background-jobs.ts** | The `background` tool family: fire-and-forget long jobs (builds, test sweeps, servers) with status/log/tail/kill management, and result re-injection on the agent's terms (notify / wait / interrupt). |
-| **session-fleet.ts** | `/save` and `/load` for the *set* of open pi sessions: every running instance heartbeats its session file + cwd; `/save` snapshots the fleet, `/load [file]` restores all saved sessions as tabs in one terminal window (Windows Terminal first, per-window fallback), skipping already-open ones. Crashed instances self-clean from heartbeats. |
-| **speed.ts** | `/speed` — the current model's average output tokens/sec, computed from the session's own assistant messages and timestamps. |
+| **goal** | Persistent goals and `loop` improve mode, focus rotation, pause/resume/defer, dashboard/summary/today/health/doctor/uptime/schedule, cross-workspace goal fleet views, host task inbox, questions and answers, session browser, daemon holder, and the `goal` + `diary` tools. |
+| **memory** | User-global persistent memory facts, lessons, project paths, and references via the `memory` tool. |
+| **background-jobs** | Fire-and-forget long jobs via the `background` tool: status/log/tail/kill and result re-injection on the agent's terms. |
+| **session-fleet** | Session-set heartbeat and snapshot/restore behind `/work save` and `/work load`. |
+| **speed** | Session-derived output tokens/sec behind `/work speed`. |
+| **peers** | Cross-session heartbeats, durable mailboxes, push delivery into another pi session, and the `peer_list` / `peer_send` / `peer_read` tools plus `/work peers`. |
+| **fleet** | Multi-agent orchestration: manager role, worker slots and worktrees, task/steer/kill/abort, patch queue, checks/review/merge pipeline, validation and bisect, mail and forum tools, and `/work fleet`. |
+| **deepaigate** | Local DeepAI Code gateway manager and the bundled zero-dependency gateway script behind `/work deepaigate`. DeepAI models use it at `http://127.0.0.1:8787/v1`; it needs a DeepAI account key (`DEEPAI_API_KEY`, a `.env`, or the app's secret store). |
 
 ## Design notes
 
-- **Loops never park on the operator.** Judgment is the loop's job: decide, act, record the
-  reasoning. Only resource-gated items (credentials, admin/production access, purchase
-  approvals, physical actions) become host tasks.
-- **Loops don't self-stop.** A `loop`-mode goal runs until the operator pauses or clears it;
-  auto-compaction at 80% keeps it alive through long nights.
-- **Hostile-input hardening everywhere.** Every agent-, operator- or file-toucher-writable
-  field is scrubbed, clipped, and capped at both parse and render boundaries; IO is tail-bounded
-  on every read; alias/junction guards protect all read paths; caps (500-file, 60-workspace)
-  bound every scan.
-- **The diary is the heartbeat.** One recorded entry per cycle — it doubles as the liveness
-  signal for `uptime` and the staleness verdict in `fleet`.
+- **Loops never park on the operator.** Judgment calls are decided and recorded; only
+  resource-gated items become tasks.
+- **Loops don't self-stop.** Loop mode runs until the operator pauses or clears it.
+- **The diary is the heartbeat.** One durable entry per cycle doubles as liveness evidence.
+- **Hostile-input hardening.** File-, agent-, and operator-writable fields are scrubbed, clipped,
+  and capped at parse and render boundaries; reads are tail-bounded and alias-checked.
+- **One command surface.** `extensions/work/index.ts` captures module command registrations and
+  serves them through `/work`; tool names and persistent state formats remain compatible.
 
 ## Install
 
@@ -58,59 +96,55 @@ pi install npm:long-horizon-work
 pi install ./pi-goal-package
 ```
 
-Personal installs live in `~/.pi/agent/settings.json`; use `--local` for project-scoped;
+Personal installs live in `~/.pi/agent/settings.json`; use `--local` for project scope. Try
+without installing:
 
 ```bash
-pi -e ./pi-goal-package   # try it for one invocation
+pi -e ./pi-goal-package
 ```
 
-## The standing test suite
+## Tests
 
-Regression batteries ship in `tests/` and run against the extensions in either layout:
+The batteries run against the package directly, or against an installed `extensions/work/` tree:
 
 ```bash
-node tests/suite.mjs            # 97 sections; --reverse proves order-independence
-node tests/holder-battery.mjs   # daemon holder source: parse, handoff, alias drop
-node tests/conform-battery.mjs  # diary repair tool invariants
-node tests/race226.mjs          # 4-process diary append race
-node tests/race250.mjs          # inbox writers vs answers-reader race
-node tests/bg-battery.mjs       # background-jobs functional battery
+node tests/work-battery.mjs     # one entry, one /work, routing, tools, completions
+node tests/peers-battery.mjs    # peer delivery, quiet mode, refusals, cleanup
+node tests/suite.mjs            # full goal/memory/job/pidcheck regression suite
+node tests/suite.mjs --reverse  # order-independence proof
+node tests/holder-battery.mjs
+node tests/conform-battery.mjs
+node tests/race226.mjs
+node tests/race250.mjs
+node tests/bg-battery.mjs
 ```
 
-The suite resolves pi and jiti from the live `~/.pi/agent/install` tree (whichever release is
-current), so it exercises the exact runtime the extensions load under. It finds the extensions
-both in the dev layout (`goal-tests/../goal.ts`) and the package layout
-(`tests/../extensions/goal.ts`); batteries accept a `PI_GOAL_EXT` env override.
-
-`tests/crlf-install.cjs` is the standing installer for goal.ts edits: it refuses any save that
-would introduce bare LF line endings (the extension is CRLF-pure) and requires unique line
-anchors.
+The suite resolves pi and jiti from the live `~/.pi/agent/install` tree, so running tests needs
+pi installed on the machine. Fleet's own full 265-test core suite stays in its upstream
+project; the consolidated package's work battery verifies its registration and command routing.
 
 ## Layout
 
 ```
 pi-goal-package/
-├── package.json            # pi manifest: five extensions; peer deps only
-├── extensions/
-│   ├── goal.ts             # /goal + diary + daemon + fleet views
-│   ├── memory.ts           # persistent cross-session memory
-│   ├── background-jobs.ts  # background job tool family
-│   ├── session-fleet.ts    # detached session workers
-│   └── speed.ts            # run telemetry
-└── tests/                  # stand-alone regression batteries
+├── package.json                    # one manifest entry: extensions/work/index.ts
+├── extensions/work/
+│   ├── index.ts                    # ExtensionAPI composition + /work command router
+│   ├── modules/
+│   │   ├── goal.ts
+│   │   ├── memory.ts
+│   │   ├── background-jobs.ts
+│   │   ├── session-fleet.ts
+│   │   ├── speed.ts
+│   │   ├── peers.ts
+│   │   └── deepaigate.ts
+│   ├── deepaigate/deepaigate.mjs   # bundled zero-dependency gateway
+│   └── fleet/                      # fleet core, extension adapters, CLI and git shim
+├── tests/                          # work + peers batteries and standing regressions
+└── README.md
 ```
 
-Runtime dependencies: none beyond pi's host-provided packages (peer-declared).
-No network access, no telemetry beyond local logs.
-
-State lives in: `~/goal-diary/` (durable memory), `~/goal-inbox/` (host task inbox),
-`~/.pi-goal/` per workspace (goal state + daemon info). All writes are queue-serialized and
-tail-bounded.
-
-## Requirements for running the test suite
-
-The suite exercises the extension against the **pi runtime it will actually load under**: it
-resolves pi + jiti from the live `~/.pi/agent/install` tree. That means running the batteries
-requires a machine with pi installed (the developer/CI machine later, not a bare runner):
-`pi` itself must be present. On a machine without pi, the extension still installs and loads
-(the `peerDependencies` are host-provided at load time).
+Runtime dependencies: none beyond pi's host-provided peer packages. No network access or
+telemetry beyond the local services the user explicitly configures (for example the DeepAI
+gateway). State lives in `~/goal-diary/`, `~/goal-inbox/`, `~/.pi-goal/`,
+`~/.pi/agent/memory/`, `~/.pi/agent/peers/`, `~/.pi/agent/fleet/`, and `~/.deepai-code/`.

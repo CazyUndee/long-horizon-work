@@ -85,7 +85,7 @@ treated as ours. There is no way to attribute inline code from outside, and the 
 process to be orphaned **and** childless before anything happens.
 
 Path spellings are normalised before comparison (cycle 40): the harness directory can
-appear as a long path, an 8.3 short name (`ROONE~1.DES`), a junction, or a hybrid of those
+appear as a long path, an 8.3 short name (`USER~1.DOM`), a junction, or a hybrid of those
 (a short parent with a long leaf, which is what `os.tmpdir()` produces on this host). The
 tool resolves both the directory and each candidate script through `fs.realpathSync.native`
 and compares every spelling, so a fixture stays visible however either side was spelled. The

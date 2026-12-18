@@ -30,6 +30,7 @@ export const MIRROR_FILES = [
 	"daemon-lock-worker.mjs",
 	"holder-battery.mjs",
 	"mirror-set.mjs",
+	"peers-battery.mjs",
 	"perf-probe.mjs",
 	"pidcheck-battery.mjs",
 	"pidcheck-core.mjs",
@@ -37,6 +38,7 @@ export const MIRROR_FILES = [
 	"race226.mjs",
 	"race250.mjs",
 	"suite.mjs",
+	"work-battery.mjs",
 ];
 
 // BUILD-STAMP.md documents the mirror itself; suite.mjs.bak is the backup guard's own

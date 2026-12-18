@@ -37,8 +37,12 @@ jiti.options.alias.typebox = path.join(NM, "typebox/build/index.mjs");
 // red for exactly this reason: holder-battery and bg-battery pointed at a file that is not
 // there). Same rule as perf-probe.mjs.
 function siblingExt(file) {
-	const flat = path.join(import.meta.dirname, "..", file);
-	return fs.existsSync(flat) ? flat : path.join(import.meta.dirname, "..", "extensions", file);
+	return [
+		path.join(import.meta.dirname, "..", file),
+		path.join(import.meta.dirname, "..", "work", "modules", file),
+		path.join(import.meta.dirname, "..", "extensions", file),
+		path.join(import.meta.dirname, "..", "extensions", "work", "modules", file),
+	].find((p) => fs.existsSync(p));
 }
 
 const EXT = siblingExt("background-jobs.ts");

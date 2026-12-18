@@ -1,46 +1,37 @@
-# Build stamp - long-horizon-work 1.0.0
+# Build stamp - long-horizon-work 2.0.0
 
-This `tests/` tree is not a snapshot that someone remembered to refresh: it is a
-**mirror** of the live `goal-tests/` tree, checked by content in both directions.
+This `tests/` tree is a content-checked mirror of the live `goal-tests/` tree.
+The package itself has one extension entry: `extensions/work/index.ts`.
 
 ## The invariant
 
 `tests/` contains exactly the files listed in `mirror-set.mjs` (`MIRROR_FILES`),
 byte-identical to their live counterparts with CRLF folded to LF, plus this file
-and the backup guard's own `suite.mjs.bak`. Nothing else may live here - a stale
-`.bak` or an old battery is drift, and the suite gate says so by name.
+and the backup guard's own `suite.mjs.bak`. Nothing else may live here.
 
 The live suite enforces it: section **"package test mirror in sync (cycle 606)"**
-compares the two trees, refuses extras, and also asserts that
-`extensions/goal.ts` here is the live `goal.ts` (a package whose tests are newer
-than its extension is the same lie in the other direction). When this run happens
-inside the package tree the section skips itself - drift is gated from the live
-tree, where the difference is meaningful.
+compares the two trees, refuses extras, and checks that the shipped goal, memory,
+background-jobs, session-fleet, and speed modules are byte-identical to the live
+`extensions/work/modules/` copies. When this run happens inside the package tree
+that section skips itself; drift is gated from the live tree.
 
-```bash
-node ~/.pi/agent/extensions/goal-tests/sync-mirror.mjs          # copy live -> here
-node ~/.pi/agent/extensions/goal-tests/sync-mirror.mjs --check  # exit 1 on drift
-node tests/suite.mjs                                            # gate this tree
-node tests/suite.mjs --reverse                                  # order independence
-```
+Standalone batteries use the same layout-agnostic lookup, finding modules under
+either the live `extensions/work/modules/` tree or the package
+`extensions/work/modules/` tree.
 
-## Gates measured on this tree (package layout, `tests/../extensions/`)
+## Gates measured on this tree (package layout)
 
-- `node tests/suite.mjs` - **104 passed / 0 failed**
-  (105 sections; the mirror gate skips here by design)
-- Live tree, dev layout: **105 passed / 0 failed**, forward and `--reverse`
+- `node tests/work-battery.mjs` - **6 passed / 0 failed**
+- `node tests/peers-battery.mjs` - **9 passed / 0 failed**
+- `node tests/bg-battery.mjs` - **92 passed / 0 failed**
+- `node tests/suite.mjs` - **113 passed / 0 failed**
+  (the package-mirror gate skips inside the package by design)
+- `node tests/holder-battery.mjs` - **5/5**
+- Fleet's upstream core suite was run before vendoring its current source:
+  **265 passed / 0 failed**.
 
-## Why the two batteries changed (cycle 606)
-
-`holder-battery.mjs` and `bg-battery.mjs` used to resolve the extension as
-`../goal.ts`, which only exists in the dev layout. Run from the package they died
-with ENOENT before a single check - the whole package suite was red (102 pass /
-4 fail) for a path, not for a defect. Both now use the dual-layout rule
-(`../<file>` if present, else `../extensions/<file>`), the same rule the suite
-itself and `perf-probe.mjs` already used.
-
-The suite bootstrap resolves pi + jiti from the LIVE `~/.pi/agent/install`
+The suite bootstrap resolves pi + jiti from the live `~/.pi/agent/install`
 release (current-version discovery), so these gates run against the exact runtime
 the extension loads under, not a bundled copy.
 
-Built: 2026-11-29, cycle 606 (CODE QUALITY / maintainability).
+Built: 2026-12-18, work-extension consolidation (long-horizon-work 2.0.0).

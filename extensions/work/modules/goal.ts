@@ -2,78 +2,78 @@
  * Goal Extension - long-horizon autonomous goals for pi.
  *
  * Commands:
- *   /goal <text>                Start a bounded long-horizon goal, work on it now.
- *   /goal loop improve          Open-ended app improvement across days: hardening, pentesting, performance,
+ *   /work goal <text>                Start a bounded long-horizon goal, work on it now.
+ *   /work goal loop improve          Open-ended app improvement across days: hardening, pentesting, performance,
  *                                reliability, code quality - one focus area per cycle, rotating.
- *   /goal improve [<emphasis>]  Alias for /goal loop improve; optional standing emphasis text.
- *   /goal btw <question>         Ask a separate side pi what the main agent is doing; it can also write host tasks.
- *   /goal finish [summary]       Request wrap-up: one final cycle (finish current step, diary entry, task triage), then stop.
- *   /goal loop <mandate>        Start an open-ended loop with a custom mandate (never done by itself).
- *   /goal daemon <mandate>        Spawn a detached background pi that runs the loop while you're away.
- *   /goal daemon-audit <m>      Background daemon that only audits + writes host tasks (never edits code).
- *   /goal daemon status|stop    Inspect / kill the background daemon.
- *   /goal status                Show goal, working time, diary stats, task count, daemon state.
- *   /goal pause | resume        Halt / restart autonomous continuation.
- *   /goal done | clear          Mark complete / forget.
- *   /goal note <text>           Append a progress note.
- *   /goal tasks                 List host tasks in goal-inbox/.
- *   /goal task <id> done|open   Mark a host task done/open (id-prefix match).
- *   /goal diary [query]         Recent diary digest, or grep every diary entry field for <query>.
- *   /goal diary archive [hours] Corpus pressure valve: move entries older than <hours> (default 24)
+ *   /work goal improve [<emphasis>]  Alias for /work goal loop improve; optional standing emphasis text.
+ *   /work goal btw <question>         Ask a separate side pi what the main agent is doing; it can also write host tasks.
+ *   /work goal finish [summary]       Request wrap-up: one final cycle (finish current step, diary entry, task triage), then stop.
+ *   /work goal loop <mandate>        Start an open-ended loop with a custom mandate (never done by itself).
+ *   /work goal daemon <mandate>        Spawn a detached background pi that runs the loop while you're away.
+ *   /work goal daemon-audit <m>      Background daemon that only audits + writes host tasks (never edits code).
+ *   /work goal daemon status|stop    Inspect / kill the background daemon.
+ *   /work goal status                Show goal, working time, diary stats, task count, daemon state.
+ *   /work goal pause | resume        Halt / restart autonomous continuation.
+ *   /work goal done | clear          Mark complete / forget.
+ *   /work goal note <text>           Append a progress note.
+ *   /work goal tasks                 List host tasks in goal-inbox/.
+ *   /work goal task <id> done|open   Mark a host task done/open (id-prefix match).
+ *   /work goal diary [query]         Recent diary digest, or grep every diary entry field for <query>.
+ *   /work goal diary archive [hours] Corpus pressure valve: move entries older than <hours> (default 24)
  *                                to <day>.archived.md (invisible to readers, greppable on disk).
- *   /goal max-iterations <n>    Stop after n continuations (0 = unlimited).
- *   /goal max-hours <h>         Stop after h WORKING hours (0 = unlimited; paused time doesn't count).
- *   /goal summary [N]           Check-in: newest N diary entries grouped by kind.
- *   /goal today [hours]        Morning briefing: what happened in the last <hours> (default 12),
+ *   /work goal max-iterations <n>    Stop after n continuations (0 = unlimited).
+ *   /work goal max-hours <h>         Stop after h WORKING hours (0 = unlimited; paused time doesn't count).
+ *   /work goal summary [N]           Check-in: newest N diary entries grouped by kind.
+ *   /work goal today [hours]        Morning briefing: what happened in the last <hours> (default 12),
  *                                across diary-inbox-notes channels + gate freshness (461).
- *   /goal dashboard             Goal + daemon + tasks + diary in one render.
- *   /goal health                Environment diagnosis (pi installs on PATH, diary/inbox/daemon state).
- *   /goal suite                 Run the extension's own regression suite, report the verdict.
- *   /goal suite full           Fast gate set in one command (suite + 3 batteries + byte gate);
- *   /goal suite gates        Enumerate the standing probe/battery census (all pt/r/v/h files + suite size), framed as recorded data.
+ *   /work goal dashboard             Goal + daemon + tasks + diary in one render.
+ *   /work goal health                Environment diagnosis (pi installs on PATH, diary/inbox/daemon state).
+ *   /work goal suite                 Run the extension's own regression suite, report the verdict.
+ *   /work goal suite full           Fast gate set in one command (suite + 3 batteries + byte gate);
+ *   /work goal suite gates        Enumerate the standing probe/battery census (all pt/r/v/h files + suite size), framed as recorded data.
  *                                the 2 races (~40s each) + 12 standing pt/r matrices stay
  *                                separate (see goal-tests header); verdict persists.
- *   /goal cycles [N]           Per-day activity rollup from the diary (entries + kind split).
- *   /goal answers [N]          List operator questions + their answer state (ANSWERED/OPEN).
- *   /goal answers <id-prefix>  Read one answer IN FULL (341: bounded read + scrub + framing;
+ *   /work goal cycles [N]           Per-day activity rollup from the diary (entries + kind split).
+ *   /work goal answers [N]          List operator questions + their answer state (ANSWERED/OPEN).
+ *   /work goal answers <id-prefix>  Read one answer IN FULL (341: bounded read + scrub + framing;
  *                                ambiguous prefixes refuse; verified by the r346 battery).
- *   /goal journal [N]          Re-read diary entries verbatim (full what/how/why records).
- *   /goal journal arch <day>   Read ONE archive file's entries verbatim (479; search finds
+ *   /work goal journal [N]          Re-read diary entries verbatim (full what/how/why records).
+ *   /work goal journal arch <day>   Read ONE archive file's entries verbatim (479; search finds
  *                               them, this reads whole).
- *   /goal todo [<text>|off]     Show/set/clear the resume pointer (the loop's pick-up note).
- *   /goal notes [N|all]         The notes history: paused/blocked/no-progress events, newest N.
- *   /goal uptime                 The overnight-survival verdict: goal status + diary *                                heartbeat age + a 6h stall bar (RUNNING/STALLED/PAUSED).
- *   /goal doctor                 One-look diagnosis: diary conformance + gate freshness + env - one verdict.
- *   /goal inbox [N]             Unified queue view: asks + tasks, newest first, status at a glance.
- *   /goal schedule               Away-view: pending defer ETA + last milestone + working time + gates.
- *   /goal task <id> show        Read one host task's full body + update history.
- *   /goal task <id> retract      Retract a task file ('retract confirm' = dry-run plan; 407).
- *   /goal sessions [N]         Browse THIS workspace's session files: newest N with mtime/size.
- *   /goal sessions open <name>  Print the pi --session launch line for a matched file (not executed).
- *   /goal workspaces            Cross-workspace activity: per-project session count + newest activity.
- *   /goal fleet                 Cross-workspace GOAL-LOOP status: each loop’s MANDATE/state/cycles
- *   /goal fleet activity [N]   The same fleet's WHAT: last N diary-entry titles per fresh
+ *   /work goal todo [<text>|off]     Show/set/clear the resume pointer (the loop's pick-up note).
+ *   /work goal notes [N|all]         The notes history: paused/blocked/no-progress events, newest N.
+ *   /work goal uptime                 The overnight-survival verdict: goal status + diary *                                heartbeat age + a 6h stall bar (RUNNING/STALLED/PAUSED).
+ *   /work goal doctor                 One-look diagnosis: diary conformance + gate freshness + env - one verdict.
+ *   /work goal inbox [N]             Unified queue view: asks + tasks, newest first, status at a glance.
+ *   /work goal schedule               Away-view: pending defer ETA + last milestone + working time + gates.
+ *   /work goal task <id> show        Read one host task's full body + update history.
+ *   /work goal task <id> retract      Retract a task file ('retract confirm' = dry-run plan; 407).
+ *   /work goal sessions [N]         Browse THIS workspace's session files: newest N with mtime/size.
+ *   /work goal sessions open <name>  Print the pi --session launch line for a matched file (not executed).
+ *   /work goal workspaces            Cross-workspace activity: per-project session count + newest activity.
+ *   /work goal fleet                 Cross-workspace GOAL-LOOP status: each loop’s MANDATE/state/cycles
+ *   /work goal fleet activity [N]   The same fleet's WHAT: last N diary-entry titles per fresh
  *            (non-stale) workspace, newest first - one glance at every loop's latest work.
- *   /goal fleet today [h]      The briefing ACROSS workspaces: entries-per-loop in the last
+ *   /work goal fleet today [h]      The briefing ACROSS workspaces: entries-per-loop in the last
  *            h hours, freshest first with last-titles - what happened while away.
  *                                from its newest session (resumed-session safe: newest-by-mtime).
- *   /goal ask retract <name>    Retract a question (and its answer) from the ask channel.
- *   /goal ask retract confirm   Dry-run the retraction: shows the plan, removes nothing (401).
- *   /goal session-doctor [name] Pi session-store triage: scan flags zero-byte/bad-header/trailing partial
+ *   /work goal ask retract <name>    Retract a question (and its answer) from the ask channel.
+ *   /work goal ask retract confirm   Dry-run the retraction: shows the plan, removes nothing (401).
+ *   /work goal session-doctor [name] Pi session-store triage: scan flags zero-byte/bad-header/trailing partial
  *                               partial lines (64KB window; >64KB lines = honest 'cannot validate');
  *                               deep-check one session (cap-honest verdict). Read-only.
  *
  * Read-side symmetry (cycles 203-263): every durable channel the loop writes has a
- * one-command read side for the operator - diary entries (/goal journal), ask questions
- * (/goal answers), the resume pointer (/goal todo), host tasks (/goal task <id> show), and
- * per-day activity (/goal cycles). All are read-only, bounded, scrubbed at render, and
+ * one-command read side for the operator - diary entries (/work goal journal), ask questions
+ * (/work goal answers), the resume pointer (/work goal todo), host tasks (/work goal task <id> show), and
+ * per-day activity (/work goal cycles). All are read-only, bounded, scrubbed at render, and
  * framed as recorded data - a hostile field cannot steer anything through them.
- *   /goal focus <AREA> [N]      Steer the improve rotation to an area for N cycles (off clears).
- *   /goal defer <minutes|HH:MM|until HH:MM>   Pause with an auto-resume timer (311: wall-clock times
+ *   /work goal focus <AREA> [N]      Steer the improve rotation to an area for N cycles (off clears).
+ *   /work goal defer <minutes|HH:MM|until HH:MM>   Pause with an auto-resume timer (311: wall-clock times
  *                                roll to tomorrow if already passed).
- *   /goal ask <question>        Ask the loop; it answers to -answer.md - you hear an 'Answer ready' ring when
+ *   /work goal ask <question>        Ask the loop; it answers to -answer.md - you hear an 'Answer ready' ring when
  *                                the answer lands (cycle 299).
- *   /goal resume                Continue a paused goal (defer auto-resumes on its own).
+ *   /work goal resume                Continue a paused goal (defer auto-resumes on its own).
  *
  * Memory architecture: the conversation (and its compaction summary) is a scratchpad.
  * The durable state lives on disk:
@@ -103,7 +103,7 @@
  *   safeHasUI(ctx)  - false once shutting down; reads hasUI without tripping the stale-ctx guard.
  *   safeCwdOf(ctx)  - ctx.cwd, or the fallback ctx, without throwing on stale contexts.
  *   safeNotify     - pi notification when a UI exists; in print/json modes it falls back to
- *                    stderr so `pi --print "/goal status"` still answers the caller.
+ *                    stderr so `pi --print "/work goal status"` still answers the caller.
  *
  * The background daemon (pi --mode rpc --session-id goal-daemon, a never-closing
  * stdin pipe keeps it alive) runs a supervisor loop:
@@ -125,7 +125,7 @@
  * stopped record, and writeDaemonInfo refuses resurrection (cycle 220). After a restore,
  * a restart renders a one-shot STATE REPORT (goal/cycle/work/todo) on the first
  * prompt after a restore, so a restart costs one read, not an audit.
- * /goal diary doctor audits the production corpus for hand-write corruption
+ * /work goal diary doctor audits the production corpus for hand-write corruption
  * (unparseable headings, torn tails, stray C0) - run it after writing diary entries by
  * any non-tool path. Every restored state field is type-coerced, length-bounded and
  * operator stop-records carry an operator:true exception past the daemon.json
@@ -143,7 +143,7 @@
  * mandate at the source (cycle 221). Regression contract:
  * goal-tests/suite.mjs (78 sections; conformer + holder batteries run inside it;
  * goal-tests/race250.mjs is the concurrent-mutation battery (inbox writers
- * racing an /goal answers reader - crash/leak-freedom under readdir-races);
+ * racing an /work goal answers reader - crash/leak-freedom under readdir-races);
  * goal-tests/race226.mjs is the standalone cross-process battery - 4 concurrent
  * node processes appending one day file through the real diary tool, conform-parsed;
  * goal-tests/bg-battery.mjs is the background-jobs.ts functional battery (loads the
@@ -151,7 +151,7 @@
  * run it separate from the suite, it spawns four jiti loads. Run the suite
  * after any edit (node <agent-dir>/extensions/goal-tests/suite.mjs; also runs with
  * --reverse to prove section order-independence). Standing reliability cadence: (1)
- * run the suite after any edit, both orders; (2) /goal diary doctor after any non-tool
+ * run the suite after any edit, both orders; (2) /work goal diary doctor after any non-tool
  * diary write (goal-tests/conform-diary.mjs repairs and re-verifies in one command);
  * (3) after hosting the suite outside its directory, verify the real
  * goal-diary survived - an early cleanup without the location guard deleted it once.
@@ -173,13 +173,13 @@
  *   ~1573    appendDiaryEntry: torn-tail repair, day-roll heal, auto-valve 503/521
  *            + over-window catch-up (580: 3x-window cap, additive-first, round-trip
  *            refusal); then backupDayFile586 (~1750): the bak-0/1/2 hourly ring -
- *            crash-safe temp-first rotation (598); operator arm /goal diary restore
+ *            crash-safe temp-first rotation (598); operator arm /work goal diary restore
  *            (587, atomicWrite since 589, .crashed-preserve semantics).
  *   ~1790    Daemon bookkeeping: readDaemonInfo/writeDaemonInfo, DAEMON_HOLDER_SOURCE
  *            + spawnDaemonChild; holder body; resolvePiCommand.
  *   ~2240    Prompt texts: loop protocol + rotation + STATE REPORT; buildGoalPrompt
  *            (the injected mandate+cycle template; the 562 never-park-decision text).
- *   ~2508    goalExtension factory: hooks, goal+diary tools, /goal command tree -
+ *   ~2508    goalExtension factory: hooks, goal+diary tools, /work goal command tree -
  *            40 cases (grep 'case "' for truth). Highlights: goal-state (loop/pause/
  *            resume/status/cycles/summary/dashboard/health/doctor/session-doctor),
  *            FLEET FAMILY (425 fleet + mandate 545/staleness 563; 581 activity + 593
@@ -298,7 +298,7 @@ type GoalStatus = "active" | "paused" | "done" | "cleared";
 type GoalMode = "single" | "loop";
 
 /**
- * Focus areas for the `/goal loop improve` open-ended improvement loop. The order
+ * Focus areas for the `/work goal loop improve` open-ended improvement loop. The order
  * is the rotation: each Nth cycle works on the N-th area, wrapping around, so the
  * loop hardens, pentests, optimizes, BUILDS, hardens again... across days without fixating
  * on one dimension.
@@ -343,7 +343,7 @@ function improveFocusForCycle(cycle: number): (typeof IMPROVE_FOCUS_AREAS)[numbe
 
 /**
  * Operator steering (capability cycle 185): the operator can bias the rotation toward
- * one area for the next N cycles - /goal focus CAPABILITY 4 - without pausing the loop
+ * one area for the next N cycles - /work goal focus CAPABILITY 4 - without pausing the loop
  * or editing the extension. The bias lives in goal state (survives restarts), is
  * consumed one count per rotation-render, and shows as an explicit annotation in the
  * focus line so the next cycle knows it is inside a steering window.
@@ -374,10 +374,10 @@ interface GoalState {
 	daemonMode: boolean;
 	/** Why the goal last paused: "user" | "error" | "no-progress" | "limit" | "blocked" | free text. */
 	pauseReason: string | undefined;
-	/* Operator requested wrap-up (/goal finish): after the current run settles, the
+	/* Operator requested wrap-up (/work goal finish): after the current run settles, the
 	 * engine sends one final wrap-up cycle instead of the next normal continuation,
 	 * then stops the loop (done, or paused with reason "finish"). Persisted so
-	 * /goal status can show the pending request across restarts; the ENGINE flag
+	 * /work goal status can show the pending request across restarts; the ENGINE flag
 	 * is in-memory (finishArmed) so a restore never auto-triggers the final cycle. */
 	finishRequested: boolean;
 	createdAt: number;
@@ -396,13 +396,13 @@ interface GoalState {
 	maxHours: number;
 	/** Consecutive runs that ended in an error. */
 	consecutiveErrors: number;
-	/** Operator steering (capability 185): bias + remaining cycles for /goal focus. */
+	/** Operator steering (capability 185): bias + remaining cycles for /work goal focus. */
 	focusBias?: string;
 	focusRemaining?: number;
 	/** Resume pointer (capability 191): one-line next-action, surfaced at restart + in
 	 * every protocol header. Cleared by todo with empty text. */
 	todoLine?: string;
-	/** Deferred-resume time (capability 197): /goal defer <minutes> sets this plus
+	/** Deferred-resume time (capability 197): /work goal defer <minutes> sets this plus
 	 * pauseReason "deferred"; lifespan checks re-activate the goal once passed. */
 	resumeAt?: number;
 	notes: string[];
@@ -873,7 +873,7 @@ function writeTaskFile(
 		cleanBody,
 		"",
 		"_This task was written by the goal agent for a human operator. Mark it done with_",
-		`_\`/goal task ${id} done\` _or by setting \`status: done\` in the frontmatter._`,
+		`_\`/work goal task ${id} done\` _or by setting \`status: done\` in the frontmatter._`,
 		"",
 	].join("\n");
 	atomicWrite(filePath, content);
@@ -940,8 +940,8 @@ function listTasks(cwd: string): TaskInfo[] {
 					const kv = /^(\w+):\s*(.*)$/.exec(line);
 					// Hostile frontmatter (host-dropped or pre-cap files): singleLine strips
 					// C0/ESC before values reach the TUI render (pentest round 22: ESC from
-					// a raw id/priority leaked into /goal tasks output).
-					// Round 45: length too - a 40KB single-line title rendered WHOLE into /goal tasks
+					// a raw id/priority leaked into /work goal tasks output).
+					// Round 45: length too - a 40KB single-line title rendered WHOLE into /work goal tasks
 					// (verified live); cap every frontmatter value at the parse so all consumers
 					// (tasks list, dashboard, answers, show) inherit the bound.
 					if (kv) fm[kv[1]] = clipField(singleLine(kv[2]), 160);
@@ -974,7 +974,7 @@ async function setTaskStatus(cwd: string, idPrefix: string, status: "open" | "do
 	}
 	// Two-pass match, most-exact first: exact id, then unique id-prefix. Titles are
 	// free text and prefix-collide (pentest 2026-11-15: a task titled "TAR"
-	// hijacked `/goal task TAR done` from task id TARGETX), so they are never
+	// hijacked `/work goal task TAR done` from task id TARGETX), so they are never
 	// consulted - the id is the documented match key.
 	const tasks = listTasks(cwd);
 	const match = tasks.find((t) => t.id === idPrefix) ?? (tasks.filter((t) => t.id.startsWith(idPrefix)).length === 1 ? tasks.find((t) => t.id.startsWith(idPrefix)) : undefined);
@@ -994,7 +994,7 @@ status: ${status}`, 1);
 			const size = fs.statSync(match.filePath).size;
 			if (size > MAX_TASK_FILE_BYTES) {
 				// Hardening (cycle 235): the old whole-file readFileSync broke the bounded-io
-				// contract - a hostile 200MB .md flipped via /goal task incurred a full
+				// contract - a hostile 200MB .md flipped via /work goal task incurred a full
 				// unsliced read + write. Bounded slices instead: patched head + up to
 				// TAIL_CAP of body tail; anything beyond the cap drops with a marker
 				// (real task bodies are far under a megabyte; the oversized-flip pin
@@ -1113,7 +1113,7 @@ const GRAB_RE: Record<string, RegExp> = {
 	files: /^- files: (.*)$/,
 };
 
-/** Perf (cycle 237): /goal health's 'where pi' probe is a ~385ms Windows process spawn -
+/** Perf (cycle 237): /work goal health's 'where pi' probe is a ~385ms Windows process spawn -
  * 99% of the command's cost (health floor 263ms vs dashboard's 2ms). PATH cannot change
  * mid-process, so cache the resolution for the process lifetime (a fresh terminal = a
  * fresh probe). Same doctrine as digestCache/taskCountCache. */
@@ -1151,7 +1151,7 @@ async function probePiResolution(): Promise<{ lines: string[]; note: string }> {
 		lines.push("pi resolution: probe unavailable on this platform.");
 	}
 	// Reliability (cycle 238): cache only a probe that RAN - a transient spawn failure
-	// (EMFILE, EACCES, AV interference) must retry on the next /goal health call, not pin
+	// (EMFILE, EACCES, AV interference) must retry on the next /work goal health call, not pin
 	// 'probe failed' for the whole session. A completed probe (any verdict incl. ENOENT
 	// and empty) is deterministic for this process and safely cacheable.
 	const deterministic = lines.length > 0 && !lines[0].includes("probe unavailable");
@@ -1240,7 +1240,7 @@ function parseDayText(text: string, day: string): DiaryEntryFull[] {
 		};
 		const kind = grab("kind");
 		// Round 41: kind is a CLOSED vocabulary at render (the tool enum). A hand-written
-		// kind outside it is legacy or hostile - it rendered WHOLE into /goal cycles and
+		// kind outside it is legacy or hostile - it rendered WHOLE into /work goal cycles and
 		// summary group headers (verified: a 400-char directive rode the kind field into
 		// the operator channel). Normalize: canonical prefix keeps it, else cap at 40.
 		if (kind) {
@@ -1348,11 +1348,70 @@ function canonicalDiaryEntry(eX: { time: string; title: string; kind: string; wh
 // Session dirs (60 bound) -> newest session by mtime (500-name bind) -> true cwd from
 // the session-head JSON field (never dash-decoded) -> hostile-cwd gate (583). maxAgeMs
 // gates freshness (stale dirs skip - fleet rows carry the STALE tag).
+/** The last `customType:"goal"` entry in a session tail (perf 615).
+ *  The fleet table needs one goal state per workspace, and its own scan split the whole
+ *  64KB tail into lines and JSON.parse'd every line mentioning `"customType"` (tool
+ *  results carry that key too): measured 14.6ms of 72ms for 57 workspaces, while seeking
+ *  the goal entries backwards with lastIndexOf costs 5.2ms and returned the SAME state on
+ *  all 57 files. Semantics kept: the newest goal entry inside the read window, else
+ *  undefined (a workspace whose newest session predates the window is skipped, as the 425
+ *  comment says it is). */
+function newestGoalEntry(tailText: string): { status?: unknown; mode?: unknown; continuations?: unknown; text?: unknown } | undefined {
+	const NL = String.fromCharCode(10);
+	const Q = String.fromCharCode(34);
+	const NEEDLE = Q + "customType" + Q + ":" + Q + "goal" + Q;
+	let idx = tailText.lastIndexOf(NEEDLE);
+	while (idx > 0) {
+		const start = tailText.lastIndexOf(NL, idx) + 1;
+		let end = tailText.indexOf(NL, idx);
+		if (end < 0) end = tailText.length;
+		try {
+			const o = JSON.parse(tailText.slice(start, end)) as { type?: unknown; customType?: unknown; data?: unknown };
+			if (o && o.type === "custom" && o.customType === "goal" && o.data && typeof o.data === "object") {
+				return o.data as { status?: unknown; mode?: unknown; continuations?: unknown; text?: unknown };
+			}
+		} catch { /* malformed line: try the next goal entry up the tail */ }
+		idx = tailText.lastIndexOf(NEEDLE, idx - 1);
+	}
+	return undefined;
+}
+
+/** Per-workspace goal state, cached behind the 609 walk's own signature (perf 615).
+ *  `newestName + newestMtime` identifies the exact file version the scan reads, so a new
+ *  or appended session misses and everything else hits - no extra stat, no separate
+ *  invalidation rule. The operator's real usage is several fleet renders in a row
+ *  (fleet, fleet today, fleet asks, workspaces), and each used to re-read 64KB and
+ *  re-parse the tail of every workspace: 33ms per render of pure repeat work. */
+const WS_GOAL_STATE_MAX = 256;
+const wsGoalStateCache = new Map<string, { status?: unknown; mode?: unknown; continuations?: unknown; text?: unknown } | null>();
+function cachedWorkspaceGoalState(root: string, row: { dir: string; newestName: string; newestMtime: number }): { status?: unknown; mode?: unknown; continuations?: unknown; text?: unknown } | undefined {
+	const key = row.dir + "|" + row.newestName + "|" + row.newestMtime;
+	const hit = wsGoalStateCache.get(key);
+	if (hit !== undefined) {
+		wsGoalStateCache.delete(key); // LRU touch
+		wsGoalStateCache.set(key, hit);
+		return hit ?? undefined;
+	}
+	let found: ReturnType<typeof newestGoalEntry>;
+	try {
+		found = newestGoalEntry(readTail(path.join(root, row.dir, row.newestName), 65536).text);
+	} catch {
+		found = undefined; // unreadable file: no cached verdict either (the 238 lesson)
+	}
+	wsGoalStateCache.set(key, found ?? null);
+	while (wsGoalStateCache.size > WS_GOAL_STATE_MAX) {
+		const oldest = wsGoalStateCache.keys().next().value as string | undefined;
+		if (oldest === undefined) break;
+		wsGoalStateCache.delete(oldest);
+	}
+	return found;
+}
+
 /** Per-workspace session-directory census, TTL-cached (perf cycle 609).
  * The walk that answers "which workspace was active, and when" stats EVERY .jsonl in
  * every workspace dir (mtime is the only trustworthy signal: resumed sessions keep their
  * old file name with a live mtime, the 425 lesson). Measured on this machine: 60 dirs /
- * ~230 files = 44-59ms of pure stat, paid IN FULL by /goal fleet (85ms), /goal workspaces
+ * ~230 files = 44-59ms of pure stat, paid IN FULL by /work goal fleet (85ms), /work goal workspaces
  * (43ms) and every fleet sub-view - several times in a row when an operator looks across
  * projects. The table is a glance, not a ledger: a 1.5s TTL makes the second and third
  * render free while a workspace that just woke up appears on the next keystroke. Bounded
@@ -1531,7 +1590,7 @@ function searchDiary(cwd: string, query: string, limit = 10): DiarySearchResult 
 
 /** Capability 611: cross-workspace diary search.
  * searchDiary is workspace-scoped, and the operator runs loops in several projects at once -
- * "which workspace did I record that in" had no answer short of /goal fleet, then walking
+ * "which workspace did I record that in" had no answer short of /work goal fleet, then walking
  * into each directory and searching again. This composes the proven readers: the 594 fresh
  * workspace enumerator (60-dir cap, hostile-cwd gate), readAllDiaryEntries per workspace (the
  * 231 parse cache, alias guards, scrubbed-at-write corpus) and newest-first ordering, so the
@@ -1561,7 +1620,7 @@ function searchFleetDiaries(query: string, maxAgeMs: number, perWs = 3, maxRows 
 			hits.push({ day: e.day, time: e.time, kind: e.kind, title: e.title, wsDir: ws.dir, wsCwd: ws.wsCwd });
 		}
 		// archives: one readdir per fresh workspace, hits counted only (their bodies live in the
-		// workspace's own /goal diary search, and a fleet render must stay one line per hit)
+		// workspace's own /work goal diary search, and a fleet render must stay one line per hit)
 		try {
 			for (const n of fs.readdirSync(diaryDir(ws.wsCwd)).filter((x) => x.endsWith(".archived.md")).slice(0, 8)) {
 				const p2 = path.join(diaryDir(ws.wsCwd), n);
@@ -1705,9 +1764,9 @@ function diaryDigest(cwd: string): { lines: string[]; total: number } {
 	}
 	// Digest-pressure marker: if the char budget stopped us short of everything
 	// read, say so - the model must know its digest is partial (older entries exist
-	// beyond the window; /goal diary <query> or the files hold the full corpus).
+	// beyond the window; /work goal diary <query> or the files hold the full corpus).
 	if (lines.length < entries.length) {
-		lines.push(`… ${entries.length - lines.length} more entr${entries.length - lines.length === 1 ? "y" : "ies"} beyond the digest window — search with /goal diary <query>`);
+		lines.push(`… ${entries.length - lines.length} more entr${entries.length - lines.length === 1 ? "y" : "ies"} beyond the digest window — search with /work goal diary <query>`);
 	}
 	digestCache = { key, lines, total: names.length };
 	return digestCache;
@@ -1779,7 +1838,7 @@ function appendDiaryEntry(
 	// (503) AUTO-VALVE: the operator's autompact-when-80% spirit, applied to the corpus itself. When
 	// the day file crosses 90% of the 1MB readTail window (the 453 amend-refusal threshold),
 	// entries older than 12h archive AUTOMATICALLY - the loop tends its own corpus instead of
-	// waiting for a manual /goal diary archive that a busy operator (or a daemon night) would
+	// waiting for a manual /work goal diary archive that a busy operator (or a daemon night) would
 	// have to remember. The valve is the SAME 455 logic (in-process here rather than through the
 	// command): per-day try, truncated-window skip, canonical rebuild with round-trip check,
 	// additive-first writes - reusing the extractArchiveDay helper the command path uses.
@@ -1829,7 +1888,7 @@ function appendDiaryEntry(
 						}
 					}
 				} else if (readAv.truncated) {
-					tapSwallowed("auto-valve: day file " + dayNoExtAv + " exceeds 3x window (" + Math.round(stAv.size / 1024) + "KB) - manual /goal diary archive needed");
+					tapSwallowed("auto-valve: day file " + dayNoExtAv + " exceeds 3x window (" + Math.round(stAv.size / 1024) + "KB) - manual /work goal diary archive needed");
 				}
 				if (!readAv.truncated) {
 					const entriesAv = parseDayText(readAv.text, dayNoExtAv);
@@ -1874,7 +1933,7 @@ function appendDiaryEntry(
 						} catch (errAv503) {
 				// (522) Incident lesson: a never-break-the-caller catch also never surfaces its own
 				// defect - the 503-521 incident was this catch silently swallowing a ReferenceError
-				// for 18 cycles. TAP the failure (observable via /goal health taps) so the next
+				// for 18 cycles. TAP the failure (observable via /work goal health taps) so the next
 				// silent valve death is diagnosable in one command instead of six windows.
 				tapSwallowed("auto-valve (day at 90%): " + String((errAv503 as Error)?.message));
 			}
@@ -1940,7 +1999,7 @@ const MAX_DAEMON_JSON_BYTES = 64 * 1024;
 function readDaemonInfo(cwd: string): DaemonInfo | undefined {
 	try {
 		// Bounded head read: daemon.json is ~300 bytes; a planted/huge file must not
-		// balloon the interactive session's memory on every /goal daemon status.
+		// balloon the interactive session's memory on every /work goal daemon status.
 		return JSON.parse(readHead(daemonFilePath(cwd), MAX_DAEMON_JSON_BYTES)) as DaemonInfo;
 	} catch (err) {
 		tapSwallowed("readDaemonInfo: " + String((err as Error)?.message));
@@ -2044,7 +2103,7 @@ function writeDaemonInfo(cwd: string, patch: Partial<DaemonInfo> & { pid?: numbe
 		}
 		// Resurrection guard (cycle 220): a non-operator, non-owning write must never
 		// flip a STOPPED/DONE record back to running/beating. The race: the operator's
-		// /goal daemon stop records {status:stopped, operator:true}, and a heartbeat
+		// /work goal daemon stop records {status:stopped, operator:true}, and a heartbeat
 		// that read the PRE-stop state in its own read-modify-write window overwrites
 		// it with {status:running} - the kill still succeeded, but the record resurrects
 		// and every later status/health render reads a ghost. Only a genuine restart
@@ -2117,7 +2176,7 @@ function resolvePiCommand(): { cmd: string; scriptArgs: string[] } | undefined {
  * only jobs are: (1) keep the daemon's stdin pipe open — RPC-mode pi exits on stdin
  * EOF, and a pipe owned by the host pi process would EOF the moment the host exits;
  * (2) forward stop signals — kill the holder and it kills the daemon, so
- * /goal daemon stop only needs the holder pid (what daemon.json records).
+ * /work goal daemon stop only needs the holder pid (what daemon.json records).
  */
 const DAEMON_HOLDER_SOURCE = [
 	"const { spawn } = require('node:child_process');",
@@ -2214,7 +2273,7 @@ async function spawnDaemonChild(ctx: ExtensionContext, mandate: string, auditOnl
 	// shared too. The child re-checks under an exclusive lock; this is the honest message.
 	const running = liveDaemonPid(ctx.cwd);
 	if (running) {
-		return { ok: false, message: `A goal daemon is already running (pid ${running}). /goal daemon stop first - one daemon per workspace, two would double every cycle.` };
+		return { ok: false, message: `A goal daemon is already running (pid ${running}). /work goal daemon stop first - one daemon per workspace, two would double every cycle.` };
 	}
 	const resolved = resolvePiCommand();
 	if (!resolved) {
@@ -2535,7 +2594,7 @@ function loopProtocolText(state: GoalState, tasksOpen: number, digest: string[])
 	}
 	lines.push("");
 	lines.push(
-		`OPERATOR TASKS: ${tasksOpen} open in ${TASKS_DIR}/ (/goal tasks). Their existence is not a reason to stop;`,
+		`OPERATOR TASKS: ${tasksOpen} open in ${TASKS_DIR}/ (/work goal tasks). Their existence is not a reason to stop;`,
 		`OPERATOR QUESTIONS: files ASK-*.md in ${TASKS_DIR}/ are questions the operator left for you - answer each with the goal tool action \"answer\" (id: the ASK id; text: your full answer) - it writes the answer file scrubbed, flips the question done, and rings the operator. A question is a blocking priority: answer before continuing your cycle. A question is a blocking priority: answer before continuing your cycle;`,
 		"the operator carries them out independently.",
 	);
@@ -2564,7 +2623,7 @@ function singleGoalText(state: GoalState, digest: string[]): string {
 	return lines.join("\n");
 }
 
-/** Footer, prompt-injection and /goal status share this 15s inbox-count cache. It is
+/** Footer, prompt-injection and /work goal status share this 15s inbox-count cache. It is
  * CWD-KEYED (see cycle 16): one process may serve several project directories over its
  * lifetime - an in-session cwd change or a second harness CWD must never render another
  * inbox's counts. Known deltas adjust it in place (adjustTaskCountCache); it also carries
@@ -2637,12 +2696,12 @@ function systemSectionText(ctx: ExtensionContext, state: GoalState): string | un
 }
 
 
-/** The standing mandate for `/goal loop improve`. */
+/** The standing mandate for `/work goal loop improve`. */
 const IMPROVE_MANDATE =
 	"Open-ended, continuous improvement of this application across days — in BOTH directions: (a) keep it healthy (secure, fast, robust, maintainable) AND (b) make it MORE USEFUL — new capability the operator would actually want, better ergonomics, closing gaps the operator would name as missing features, not just bugs. An improvement cycle that only polishes what exists is insufficient on CAPABILITY seats — the loop must periodically ask 'what can this do that it cannot do today?' and build it. One verified improvement per cycle, forever.";
 
 /**
- * Parse loop/daemon command tails. `/goal loop improve` (and `daemon improve`,
+ * Parse loop/daemon command tails. `/work goal loop improve` (and `daemon improve`,
  * `daemon-audit improve`, or a mandate starting with the exact bare word \"improve\") selects
  * the built-in improvement loop with focus rotation. Anything else is a custom mandate.
  */
@@ -2658,7 +2717,7 @@ function parseImproveMandate(rest: string): { improve: boolean; mandate: string 
 	}
 	return { improve: false, mandate: t };
 }
-/** Prompt for the /goal finish wrap-up cycle: one last run to close out cleanly. */
+/** Prompt for the /work goal finish wrap-up cycle: one last run to close out cleanly. */
 function finishText(state: GoalState): string {
 	return [
 		`[GOAL WRAP-UP — finish requested by the operator after ${state.continuations} continuations]`,
@@ -2764,7 +2823,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	 * nag a cycle that did tool work but recorded nothing (that work would be
 	 * invisible to post-compaction future selves). Reset at every boundary. */
 	let diaryWritesSinceContinuation = 0;
-	/** /goal finish engine flag: true while the wrap-up cycle is the run in flight.
+	/** /work goal finish engine flag: true while the wrap-up cycle is the run in flight.
 	 * Deliberately NOT restored from disk (only the command arms it in-process), so a
 	 * session restore can never auto-trigger a final cycle the operator didn't just ask for. */
 	let finishArmed = false;
@@ -2801,7 +2860,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			// fall through to raw output
 		}
 		// No dialog-capable UI (print/json mode): write to stderr so `pi --print
-		// "/goal status"` still answers the caller. JSON stdout stays protocol-clean.
+		// "/work goal status"` still answers the caller. JSON stdout stays protocol-clean.
 		try {
 			if (type === "error") process.stderr.write(`error: ${message}\n`);
 			else if (type === "warning") process.stderr.write(`warning: ${message}\n`);
@@ -2962,20 +3021,20 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		const alive = processAlive(info.pid);
 		const ageMs = info.lastBeat ? Date.now() - Date.parse(info.lastBeat) : Infinity;
 		// A dead pid with a live-looking record used to render "not running (pid N) · running",
-		// which reads as a contradiction in every artifact (/goal export carries this line).
+		// which reads as a contradiction in every artifact (/work goal export carries this line).
 		// Name the condition and the cure instead; the recorded status is preserved as data.
-		// (610) A live pid is not a live DAEMON: pids are recycled, and /goal daemon stop retires
+		// (610) A live pid is not a live DAEMON: pids are recycled, and /work goal daemon stop retires
 		// the record precisely because the pid outlived the daemon. Only a record that still
 		// claims to be running/starting may render as running - "running (beat ...) · stopped"
 		// was the same contradiction the dead-pid case had.
 		const recorded = singleLine(String(info.status ?? "?"));
 		const claimsLive = recorded === "running" || recorded === "starting";
 		const health = !alive
-			? `stale record (status ${recorded}, pid ${info.pid} dead) - /goal daemon stop clears it`
+			? `stale record (status ${recorded}, pid ${info.pid} dead) - /work goal daemon stop clears it`
 			: !claimsLive
-				? `not running (record says ${recorded}; pid ${info.pid} is alive but belongs to something else - /goal daemon <mandate> starts a new one)`
+				? `not running (record says ${recorded}; pid ${info.pid} is alive but belongs to something else - /work goal daemon <mandate> starts a new one)`
 				: Number.isFinite(ageMs) && ageMs > DAEMON_STALE_MS
-					? `no heartbeat for ${formatDuration(ageMs)} (pid ${info.pid}) - probably gone; /goal daemon stop retires it`
+					? `no heartbeat for ${formatDuration(ageMs)} (pid ${info.pid}) - probably gone; /work goal daemon stop retires it`
 					: `running (beat ${formatDuration(ageMs)} ago)`;
 		return {
 			id: `daemon pid ${info.pid}`,
@@ -2988,7 +3047,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		const cwd = safeCwdOf(ctx, latestCtx) ?? process.cwd();
 		const lines: string[] = [];
 		if (!state || state.status === "cleared") {
-			lines.push("No goal set. Usage: /goal <text> | /goal loop <mandate>");
+			lines.push("No goal set. Usage: /work goal <text> | /work goal loop <mandate>");
 		} else {
 			lines.push(
 				`Goal (${state.status}${state.mode === "loop" ? ", loop mode" : ""}${state.auditOnly ? ", audit-only" : ""}): ${state.text}`,
@@ -3007,7 +3066,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		// Windows - the report does not need per-task detail, just the counts.
 		const { open: openCount, total } = cachedTaskStats(cwd);
 		lines.push(
-			`host tasks: ${openCount} open, ${total - openCount} done (${TASKS_DIR}/ — /goal tasks)`,
+			`host tasks: ${openCount} open, ${total - openCount} done (${TASKS_DIR}/ — /work goal tasks)`,
 		);
 		const digest = diaryDigest(cwd);
 		lines.push(
@@ -3026,7 +3085,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		ctx: ExtensionContext,
 		options?: FreshGoalOptions & { kickoff?: boolean },
 	): Promise<void> {
-		// A brand-new goal starts unlimited; set limits per goal with /goal max-iterations|max-hours.
+		// A brand-new goal starts unlimited; set limits per goal with /work goal max-iterations|max-hours.
 		state = freshState(text, options);
 		toolCallsAtLastContinuation = toolCallsSeen;
 		noProgressStreak = 0;
@@ -3155,7 +3214,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			// Round 48 + capability 299: answer files are the LOOP's own outputs - they must
 			// NOT ring "New host task" (284: that bell is for the operator's tasks).
 			// But the ANSWER to an operator's own question is the signal they awaited from
-			// the moment they typed /goal ask - the 284 fix removed their only wake-up.
+			// the moment they typed /work goal ask - the 284 fix removed their only wake-up.
 			// Restore it as a DISTINCT event: the watcher tracks questions it has SEEN
 			// (asks bell once at ask); when that question's -answer.md appears, ring ONE
 			// "Answer ready" with the question title. Unseen questions stay silent.
@@ -3320,7 +3379,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 		})();
 		if (open > 0 && safeHasUI(ctx)) {
 			setTimeout(() => {
-				safeNotify(ctx, `📮 ${open} open host task(s) in ${TASKS_DIR}/ — /goal tasks`, "info");
+				safeNotify(ctx, `📮 ${open} open host task(s) in ${TASKS_DIR}/ — /work goal tasks`, "info");
 			}, 800);
 		}
 
@@ -3375,7 +3434,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				ctx,
 				autoRun && event.reason === "resume"
 					? `Active goal restored: ${truncate(state.text, 80)} — resuming automatically`
-					: `Active goal restored: ${truncate(state.text, 80)} — /goal resume to continue now`,
+					: `Active goal restored: ${truncate(state.text, 80)} — /work goal resume to continue now`,
 				"info",
 			);
 		}
@@ -3487,13 +3546,13 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
-		// ---- /goal finish: stop the loop after the wrap-up cycle --------------------
+		// ---- /work goal finish: stop the loop after the wrap-up cycle --------------------
 		if (finishArmed) {
 			// The wrap-up run settled. The reply itself decided the outcome: an explicit
 			// [GOAL DONE] above already marked it done; a `goal complete` call likewise
 			// (the tool flips status synchronously). Anything else = wrap-up without a
 			// completion claim: end the loop paused-at-a-clean-boundary, not "done"
-			// (the operator can /goal done if they consider it complete).
+			// (the operator can /work goal done if they consider it complete).
 			finishArmed = false;
 			state.finishRequested = false;
 			state.completedAt = Date.now();
@@ -3637,7 +3696,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			"Call `goal` with action \"task\" ONLY for resource-gated items (credentials, admin or production access, approval on a purchase, physical actions). Judgment calls, strategy and tradeoffs are YOURS: decide, act, and record the reasoning in the diary - never park a decision on the absent operator. The host is notified automatically.",
 			"Record significant progress with action \"note\"; write finished units of work to the diary with the `diary` tool.",
 			"Use action \"complete\" only when fully finished and verified, and \"blocked\" when you cannot proceed without the operator.",
-			"The one-line resume pointer (action \"todo\") is operator-visible (/goal todo shows, sets, clears it) - keep it current: it is what you and the next session open with after a restart.",
+			"The one-line resume pointer (action \"todo\") is operator-visible (/work goal todo shows, sets, clears it) - keep it current: it is what you and the next session open with after a restart.",
 		],
 		parameters: GoalParams,
 		executionMode: "sequential",
@@ -3732,7 +3791,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 					}
 					if (askMatches.length === 0) {
 						return {
-							content: [{ type: "text", text: "No ASK question matching " + truncate(ansId, 80) + " - /goal answers lists them." }],
+							content: [{ type: "text", text: "No ASK question matching " + truncate(ansId, 80) + " - /work goal answers lists them." }],
 							details: { action: "answer", state: {} as GoalState, message: "no match" } satisfies GoalDetails,
 						};
 					}
@@ -3760,7 +3819,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			}
 						if (!state || state.status === "cleared") {
 				return {
-					content: [{ type: "text", text: "No goal is set. The user can create one with /goal <text> or /goal loop <mandate>." }],
+					content: [{ type: "text", text: "No goal is set. The user can create one with /work goal <text> or /work goal loop <mandate>." }],
 					details: { action: params.action, state: {} as GoalState, message: "no goal" } satisfies GoalDetails,
 				};
 			}
@@ -3828,7 +3887,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 						const blockReason = (params.text ?? "").trim() || "agent reported blocked";
 						if (state && state.mode === "loop" && state.status === "active") {
 							pushCappedNote(state.notes, `${new Date().toISOString()} — blocked report: ${scrubSecrets(blockReason)}; continuing per operator directive (cycle 386)`);
-							safeNotify(latestCtx, "⚠ Blocked report noted — the loop continues (operator directive: loops run forever). Leave decisions as /goal task entries instead.", "warning");
+							safeNotify(latestCtx, "⚠ Blocked report noted — the loop continues (operator directive: loops run forever). Leave decisions as /work goal task entries instead.", "warning");
 							message = "Blocked report recorded; loop continues (never self-pauses per operator directive).";
 						} else {
 							pause(blockReason, "blocked", latestCtx);
@@ -3877,7 +3936,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 			"Be concrete: name files, commands, test outcomes — future-you reconstructs the work from these entries alone.",
 			"Audits get kind=\"audit\" entries; decisions get kind=\"decision\" entries with the reasoning in `why`.",
 			"When you need past context (what was already tried/fixed/decided and why), search the diary first instead of re-deriving it.",
-			"Write diary entries ONLY through this tool - hand-editing the files bypasses validation and has silently corrupted entries before; if a file was ever hand-edited, run `/goal diary doctor` before relying on the corpus.",
+			"Write diary entries ONLY through this tool - hand-editing the files bypasses validation and has silently corrupted entries before; if a file was ever hand-edited, run `/work goal diary doctor` before relying on the corpus.",
 			"A mistitled entry is fixed with amend + `newTitle` (the `title` field is the matcher) - never write a correction entry for a title.",		],
 		parameters: DiaryParams,
 		executionMode: "sequential",
@@ -4141,7 +4200,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	});
 
 	/**
-	 * /goal btw <question> — spawn a SEPARATE short-lived pi (print mode, no session,
+	 * /work goal btw <question> — spawn a SEPARATE short-lived pi (print mode, no session,
 	 * no extensions) that answers the operator's question about the main agent using
 	 * a composed context file (goal state + diary digest + recent entries + open tasks).
 	 * The main loop is untouched: no shared session, no goal state restore (--no-session),
@@ -4153,7 +4212,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 	async function runBtw(question: string, ctx: ExtensionContext): Promise<void> {
 		const resolved = resolvePiCommand();
 		if (!resolved) {
-			safeNotify(ctx, "Could not determine how to relaunch pi for /goal btw.", "error");
+			safeNotify(ctx, "Could not determine how to relaunch pi for /work goal btw.", "error");
 			return;
 		}
 		const cwd = safeCwdOf(ctx, latestCtx) ?? process.cwd();
@@ -4299,12 +4358,12 @@ export default function goalExtension(pi: ExtensionAPI): void {
 				updateStatus(notifyCtx);
 			} catch (err) {
 				if (shuttingDown) return;
-				safeNotify(notifyCtx, "/goal btw spawn failed: " + String((err as Error)?.message), "error");
+				safeNotify(notifyCtx, "/work goal btw spawn failed: " + String((err as Error)?.message), "error");
 			}
 	})();
 	}
 
-	// ---- /goal command -----------------------------------------------------------
+	// ---- /work goal command -----------------------------------------------------------
 
 	const SUBCOMMANDS = [
 		"status",
@@ -4361,7 +4420,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 
 	pi.registerCommand("goal", {
 		description:
-			"Set or manage a persistent autonomous goal (/goal <text>; /goal loop <mandate>; | dashboard|summary|today [h]|health|doctor|suite|suite full|suite gates|cycles|answers [N]|answers <id>|journal [N]|journal arch <day>|todo|notes [N]|uptime|schedule for check-ins, diagnosis, gates, rollups, questions & answers, journal, schedule & resume pointer | sessions [N]|sessions open <id>|session-doctor|workspaces|fleet for pi session storage: browse, launch lines, health, fleet view (mandate/state/staleness; fleet activity [N] = the last diary titles per workspace; fleet search <q> = diary search across fresh workspaces) | focus|defer|ask <q>|ask retract [confirm] <id>|inbox for steering, questions, answers, retraction & inbox | daemon|daemon-audit|tasks|diary <q>|diary archive [h]|task <id> show|task <id> retract|pause|resume|done|clear|export [--json] [path] [--force])",
+			"Set or manage a persistent autonomous goal (/work goal <text>; /work goal loop <mandate>; | dashboard|summary|today [h]|health|doctor|suite|suite full|suite gates|cycles|answers [N]|answers <id>|journal [N]|journal arch <day>|todo|notes [N]|uptime|schedule for check-ins, diagnosis, gates, rollups, questions & answers, journal, schedule & resume pointer | sessions [N]|sessions open <id>|session-doctor|workspaces|fleet for pi session storage: browse, launch lines, health, fleet view (mandate/state/staleness; fleet activity [N] = the last diary titles per workspace; fleet search <q> = diary search across fresh workspaces) | focus|defer|ask <q>|ask retract [confirm] <id>|inbox for steering, questions, answers, retraction & inbox | daemon|daemon-audit|tasks|diary <q>|diary archive [h]|task <id> show|task <id> retract|pause|resume|done|clear|export [--json] [path] [--force])",
 		getArgumentCompletions: (prefix) => {
 			const first = prefix.trimStart();
 			if (first.includes(" ")) return null;
@@ -4393,14 +4452,14 @@ export default function goalExtension(pi: ExtensionAPI): void {
 
 
 
-					// Capability (581): /goal fleet activity [N] - WHAT each loop just did, across all
+					// Capability (581): /work goal fleet activity [N] - WHAT each loop just did, across all
 					// workspaces, one glance. fleet answers "are they alive"; this answers "what are
 					// they doing right now". Composes two proven readers: the fleet workspace
 					// enumerator (60-dir cap, newest-session-by-mtime) + readAllDiaryEntries (the
 					// 231 cache, alias guards, scrubbed-at-write corpus). The TRUE cwd comes from
 					// the newest session file HEAD line (JSON "cwd" field) - never decoded from
 					// the dash-encoded dir name (the decode is ambiguous: real dashes in paths).
-							// Capability (599): /goal fleet asks - the operator's channel across workspaces: per
+							// Capability (599): /work goal fleet asks - the operator's channel across workspaces: per
 						// fresh workspace, OPEN ask-count + the latest ANSWERED title. The per-workspace bell
 						// only rings in its own terminal - an away operator misses other machines' answers;
 						// this surfaces every waiting answer/ask in one render. Bounded: enumerator (60 dirs,
@@ -4453,7 +4512,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 							}
 						}
 
-						// Capability (611): /goal fleet search <query> - the diary corpus is per
+						// Capability (611): /work goal fleet search <query> - the diary corpus is per
 						// workspace, so "which workspace did I record that in?" had no answer short of
 						// walking into each project and searching again. Composes the 594 enumerator +
 						// the 231 parse cache + newest-first ordering; read-only, framed as data,
@@ -4461,11 +4520,11 @@ export default function goalExtension(pi: ExtensionAPI): void {
 						// the remainder is a count. Archives are counted, never dropped silently.
 						if (/^search\b/i.test(rest.trim())) {
 							const q611 = rest.trim().replace(/^search\b\s*/i, "").trim();
-							if (!q611) { safeNotify(ctx, "Usage: /goal fleet search <query>  (cross-workspace diary search)", "warning"); return; }
+							if (!q611) { safeNotify(ctx, "Usage: /work goal fleet search <query>  (cross-workspace diary search)", "warning"); return; }
 							try {
 								const r611 = searchFleetDiaries(q611, 6 * 3_600_000);
 								if (r611.totalMatches === 0) {
-									safeNotify(ctx, `fleet search \"${truncate(scrubSecrets(q611), 60)}\": no diary entry matches in ${r611.workspaces} fresh workspace(s)` + (r611.archived ? " (" + r611.archived + " archived hit(s) - /goal diary <query> inside that workspace)" : "") + ".", "info");
+									safeNotify(ctx, `fleet search \"${truncate(scrubSecrets(q611), 60)}\": no diary entry matches in ${r611.workspaces} fresh workspace(s)` + (r611.archived ? " (" + r611.archived + " archived hit(s) - /work goal diary <query> inside that workspace)" : "") + ".", "info");
 									return;
 								}
 								const out611: string[] = [
@@ -4475,7 +4534,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 								for (const hit of r611.hits) {
 									out611.push("  " + hit.day + " " + hit.time + "  [" + clipField(singleLine(hit.kind), 12) + "] " + clipField(singleLine(hit.title), 90) + "  | " + clipField(singleLine(hit.wsDir), 40));
 								}
-								if (r611.totalMatches > r611.hits.length) out611.push("  ... " + (r611.totalMatches - r611.hits.length) + " more entr" + (r611.totalMatches - r611.hits.length === 1 ? "y" : "ies") + " (per-workspace /goal diary search shows all of them).");
+								if (r611.totalMatches > r611.hits.length) out611.push("  ... " + (r611.totalMatches - r611.hits.length) + " more entr" + (r611.totalMatches - r611.hits.length === 1 ? "y" : "ies") + " (per-workspace /work goal diary search shows all of them).");
 								if (r611.archived > 0) out611.push("  (" + r611.archived + " archived hit(s) not listed - search inside that workspace.)");
 								safeNotify(ctx, out611.join(String.fromCharCode(10)), "info");
 								return;
@@ -4486,7 +4545,7 @@ export default function goalExtension(pi: ExtensionAPI): void {
 							}
 						}
 
-						// Capability (593): /goal fleet today [hours] - the briefing across every fresh
+						// Capability (593): /work goal fleet today [hours] - the briefing across every fresh
 						// workspace: per-loop, the last-<hours> window in three lines (entries count + last
 						// title, staleness) - completing the away-observation triangle (fleet = alive?,
 						// fleet activity = what now?, fleet today = what happened while away). Reuses the
@@ -4590,18 +4649,10 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 								const newestMtime425 = wdir425.newestMtime;
 								if (newestMtime425 < 0) continue;
 								const full425 = path.join(root425, d425, newest425);
-								const tailText425 = readTail(full425, 65536).text;
-								// scan window lines backwards for the last customType=goal entry:
-								const lines425 = tailText425.split(String.fromCharCode(10)).filter((s) => s.trim() !== "");
-								let found: { status?: unknown; mode?: unknown; continuations?: unknown } | undefined;
-								for (let i425 = lines425.length - 1; i425 >= 0; i425--) {
-									const s425 = lines425[i425] ?? "";
-									if (!s425.includes(String.fromCharCode(34) + "customType" + String.fromCharCode(34))) continue;
-									try {
-										const o425 = JSON.parse(s425);
-											if (o425 && o425.type === "custom" && o425.customType === "goal" && o425.data && typeof o425.data === "object") { found = o425.data; break; }
-										} catch {}
-								}
+								// Perf 615: one helper that seeks the goal entry backwards in the tail
+								// (5.2ms vs 14.6ms for split+parse of 57 workspaces) behind a cache keyed
+								// by the walk's own file signature (warm renders re-read nothing).
+								const found = cachedWorkspaceGoalState(root425, wdir425);
 								if (!found) continue;
 								const st = typeof found.status === "string" ? found.status : "?";
 								const md = typeof found.mode === "string" ? found.mode : "?";
@@ -4627,7 +4678,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					}
 				}
 				case "today": {
-					// Capability (413): /goal today [hours] - the MORNING BRIEFING. The operator's
+					// Capability (413): /work goal today [hours] - the MORNING BRIEFING. The operator's
 					// recurring question on return is temporal ("what happened since I left?"),
 					// but every existing view is count-windowed (newest N entries / files). This
 					// view is time-windowed: the last <hours> (default 12) across channels -
@@ -4653,11 +4704,11 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 						} catch { diaryReadFailed413 = true; }
 						// (421) claim-what-you-read: a FAILED diary read must not render as a quiet night -
 						// the two states were conflated (the 355/359/397 class).
-						if (entryCount === 0) parts.push(diaryReadFailed413 ? "diary: (could not read the diary - " + "attempt a /goal diary doctor if this persists)" : "diary: (nothing recorded in the window - the loop may have been quiet or away)");
+						if (entryCount === 0) parts.push(diaryReadFailed413 ? "diary: (could not read the diary - " + "attempt a /work goal diary doctor if this persists)" : "diary: (nothing recorded in the window - the loop may have been quiet or away)");
 						else {
 							parts.push("diary: " + entryCount + " entr" + (entryCount === 1 ? "y" : "ies") + " in window:");
 							parts.push(...diaryLines413);
-							if (entryCount > 15) parts.push("  ... plus " + (entryCount - 15) + " earlier in window (see /goal journal).");
+							if (entryCount > 15) parts.push("  ... plus " + (entryCount - 15) + " earlier in window (see /work goal journal).");
 						}
 						// inbox channels: created-in-window by mtime:
 						try {
@@ -4688,15 +4739,15 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 								if (Number.isFinite(ts413b) && ts413b >= since413) notesNew++;
 							}
 						}
-						parts.push("goal notes: " + notesNew + " in window (paused/no-progress events render in /goal status).");
+						parts.push("goal notes: " + notesNew + " in window (paused/no-progress events render in /work goal status).");
 						// (461) the morning question after "what happened" is "is everything healthy":
 						// gate freshness joins the briefing (the 275/281 line the operator otherwise
-						// opens /goal doctor to see).
+						// opens /work goal doctor to see).
 						try {
 							const rec461 = JSON.parse(readHead(path.join(metaDir(cwd), "last-gates.json"), 4096) || "null");
 							if (rec461 && typeof rec461.at === "string" && typeof rec461.ok === "boolean") {
 								const age461 = Date.now() - Date.parse(rec461.at);
-								if (Number.isFinite(age461) && age461 > 0) parts.push("gates: last full run " + (rec461.ok ? "PASS" : "FAIL") + " " + formatDuration(age461) + " ago" + (rec461.ok ? "." : " - /goal suite full re-runs it."));
+								if (Number.isFinite(age461) && age461 > 0) parts.push("gates: last full run " + (rec461.ok ? "PASS" : "FAIL") + " " + formatDuration(age461) + " ago" + (rec461.ok ? "." : " - /work goal suite full re-runs it."));
 							}
 						} catch {}
 						safeNotify(ctx, parts.join(String.fromCharCode(10)), "info");
@@ -4709,7 +4760,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 				}
 				case "summary": {
 					// CAPABILITY seat (cycle 173): an at-a-glance check-in on the loop's recent
-					// work without reading diary files. /goal summary [N] -> the newest N
+					// work without reading diary files. /work goal summary [N] -> the newest N
 					// entries grouped by kind, with titles, so the operator sees what the loop
 					// built/verified/recovered lately at one command.
 					const nMatch = /^(\d{1,3})$/.exec(rest.trim());
@@ -4746,7 +4797,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					// (the perf windows) or a pause with an automatic return. Absolute timestamp
 					// re-checked at session_start and before_agent_start; survives restarts.
 					if (!state || state.status !== "active") {
-						safeNotify(ctx, "/goal defer works on an active goal.", "warning");
+						safeNotify(ctx, "/work goal defer works on an active goal.", "warning");
 						return;
 					}
 					// Capability 311: absolute-time defer. Operators think in wall-clock
@@ -4759,7 +4810,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					if (!dm) {
 						const am = /^until (\d{1,2}):(\d{2})$/.exec(rest.trim()) ?? /^(\d{1,2}):(\d{2})$/.exec(rest.trim());
 						if (!am) {
-							safeNotify(ctx, "Usage: /goal defer <minutes (1-9999) | HH:MM | until HH:MM>", "warning");
+							safeNotify(ctx, "Usage: /work goal defer <minutes (1-9999) | HH:MM | until HH:MM>", "warning");
 							return;
 						}
 						const now2 = new Date();
@@ -4771,18 +4822,18 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 						resumeMs = Date.now() + Math.min(Number(dm[1]), 9999) * 60_000;
 					}
 					state.updatedAt = Date.now();
-					if (resumeMs === undefined) { safeNotify(ctx, "Usage: /goal defer <minutes 1-9999 | HH:MM | until HH:MM>", "warning"); return; }
+					if (resumeMs === undefined) { safeNotify(ctx, "Usage: /work goal defer <minutes 1-9999 | HH:MM | until HH:MM>", "warning"); return; }
 					state.resumeAt = resumeMs;
 					pause("deferred", "deferred", ctx);
-					safeNotify(ctx, `Goal deferred: resumes at ${new Date(resumeMs).toLocaleString()} (or /goal resume now).`, "info");
+					safeNotify(ctx, `Goal deferred: resumes at ${new Date(resumeMs).toLocaleString()} (or /work goal resume now).`, "info");
 					return;
 				}
 				case "focus": {
-					// Operator steering (capability 185): /goal focus <AREA> <N> biases the
+					// Operator steering (capability 185): /work goal focus <AREA> <N> biases the
 					// rotation for the next N cycles (state persists; consumed at render).
 					const parts = rest.trim().split(/\s+/);
 					if (!state || state.status === "cleared" || !isImproveLoop(state)) {
-						safeNotify(ctx, "/goal focus works on an active improve-loop goal.", "warning");
+						safeNotify(ctx, "/work goal focus works on an active improve-loop goal.", "warning");
 						return;
 					}
 					if (parts[0] === "off" || parts[0] === "clear") {
@@ -4801,7 +4852,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					state.focusBias = area.name;
 					state.focusRemaining = count;
 					persist();
-					safeNotify(ctx, `Rotation biased to ${area.name} for the next ${count} cycle(s). /goal focus off to clear.`, "info");
+					safeNotify(ctx, `Rotation biased to ${area.name} for the next ${count} cycle(s). /work goal focus off to clear.`, "info");
 						return;
 				}
 
@@ -4854,19 +4905,19 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					for (const e of all.slice(0, 3)) {
 						parts.push(`  · ${e.day} ${e.time} [${e.kind}] ${truncate(scrubSecrets(e.title), 70)}`);
 					}
-					parts.push(`/goal summary for more; /goal tasks for the inbox.`);
+					parts.push(`/work goal summary for more; /work goal tasks for the inbox.`);
 					safeNotify(ctx, parts.join("\n"), "info");
 					return;
 				}
 				case "loop": {
 					if (!rest) {
-					safeNotify(ctx, "Usage: /goal loop <mandate> (or /goal daemon|daemon-audit <mandate> for background)", "warning");
+					safeNotify(ctx, "Usage: /work goal loop <mandate> (or /work goal daemon|daemon-audit <mandate> for background)", "warning");
 						return;
 					}
 					if (state && state.status === "active") {
 						safeNotify(
 							ctx,
-							`Replacing active goal (was: ${truncate(state.text, 60)}). Use /goal clear first if unintended.`,
+							`Replacing active goal (was: ${truncate(state.text, 60)}). Use /work goal clear first if unintended.`,
 							"warning",
 						);
 					}
@@ -4907,7 +4958,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 						if (!info || !sanePid || !processAlive(info.pid)) {
 							// Reliability (610): "nothing running" is also the moment the workspace
 							// must become STARTABLE again. A stale lock used to survive here while
-							// /goal daemon status told the operator this very command clears it.
+							// /work goal daemon status told the operator this very command clears it.
 							const clearedPid = clearStaleDaemonLock(cwd);
 							if (info && (info.status === "running" || info.status === "starting")) writeDaemonInfo(cwd, { status: "stopped", operator: true });
 							safeNotify(ctx,
@@ -4932,7 +4983,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 								`Not killing pid ${info.pid}: it is alive but this daemon's last heartbeat was ` +
 								`${Number.isFinite(beatAgeMs) ? formatDuration(beatAgeMs) : "never"} ago, so the pid is most likely recycled. ` +
 								`Record marked stopped${clearedPid !== undefined ? " and the stale lock cleared" : ""} - this workspace can be started again. ` +
-								`If you are certain pid ${info.pid} is the daemon: /goal daemon stop --force`,
+								`If you are certain pid ${info.pid} is the daemon: /work goal daemon stop --force`,
 								"warning");
 							return;
 						}
@@ -4953,10 +5004,10 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 						}
 						return;
 					}
-					// /goal daemon <mandate>  (audit-only is a separate form: /goal daemon-audit <m>)
+					// /work goal daemon <mandate>  (audit-only is a separate form: /work goal daemon-audit <m>)
 					const mandate = rest;
 					if (!mandate) {
-						safeNotify(ctx, "Usage: /goal daemon <mandate>  |  /goal daemon-audit <mandate>", "warning");
+						safeNotify(ctx, "Usage: /work goal daemon <mandate>  |  /work goal daemon-audit <mandate>", "warning");
 						return;
 					}
 					const result = await spawnDaemonChild(ctx, mandate, false);
@@ -4965,7 +5016,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 				}
 				case "daemon-audit": {
 					if (!rest) {
-						safeNotify(ctx, "Usage: /goal daemon-audit <mandate> (audit-only: writes host tasks, never edits code)", "warning");
+						safeNotify(ctx, "Usage: /work goal daemon-audit <mandate> (audit-only: writes host tasks, never edits code)", "warning");
 						return;
 					}
 					const result = await spawnDaemonChild(ctx, rest, true);
@@ -4980,7 +5031,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					// Operator -> loop channel (capability 203/204): write ASK-<ts>-<slug>.md
 					// into the inbox; the loop answers into the same-named -answer.md. Bounded,
 					// scrubbed; the watcher already scans *.md so no new machinery.
-					// Capability 383: /goal ask retract <substring> - retract an ask. The ask channel
+					// Capability 383: /work goal ask retract <substring> - retract an ask. The ask channel
 					// was write-once: a question (sensitive, obsolete, or unwanted) stayed forever and
 					// kept triggering the wake-scan. Bounds: unique-substring with ambiguity refusal,
 					// pairing by the derived-set doctrine, deletion is additive only (the question +
@@ -4989,7 +5040,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					// Residual (383): a question whose TEXT begins with the word 'retract' cannot
 					// be asked - subcommand grammar wins (rephrase; usage line documents it).
 					if (rest.trim() === "retract") {
-						safeNotify(ctx, "Usage: /goal ask retract <id-or-name-substring> (see /goal answers).", "warning");
+						safeNotify(ctx, "Usage: /work goal ask retract <id-or-name-substring> (see /work goal answers).", "warning");
 						return;
 					}
 					if (/^retract\s/.test(rest)) {
@@ -4999,7 +5050,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 						if (rest.trim().split(/\s+/)[1] === "confirm") {
 							const confirmArg = rest.trim().split(/\s+/).slice(2).join(" ").trim();
 							if (confirmArg === "") {
-								safeNotify(ctx, "Usage: /goal ask retract confirm <id-or-name-substring> (dry-run; removes nothing).", "warning");
+								safeNotify(ctx, "Usage: /work goal ask retract confirm <id-or-name-substring> (dry-run; removes nothing).", "warning");
 								return;
 							}
 							if (inboxIsAliased(cwd)) { safeNotify(ctx, "inbox: REFUSED - goal-inbox is a link (alias guard)", "warning"); return; }
@@ -5011,7 +5062,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 								if (qsC.length > 1) { safeNotify(ctx, "ask retract confirm: " + truncate(scrubSecrets(confirmArg), 60) + " matches " + qsC.length + " questions - use a longer substring.", "warning"); return; }
 								if (qsC.length === 0) { safeNotify(ctx, "ask retract confirm: no question matching " + truncate(scrubSecrets(confirmArg), 60) + ".", "warning"); return; }
 								const hasAns = fs.existsSync(path.join(tasksDir(cwd), qsC[0].slice(0, -3) + "-answer.md"));
-								safeNotify(ctx, ["Dry-run (nothing removed): would retract question " + truncate(scrubSecrets(qsC[0]), 60) + (hasAns ? " and its answer file." : " (no answer present).") + " Re-run as '/goal ask retract " + truncate(scrubSecrets(singleLine(confirmArg)), 40) + "' to execute."].join(String.fromCharCode(10)), "info");
+								safeNotify(ctx, ["Dry-run (nothing removed): would retract question " + truncate(scrubSecrets(qsC[0]), 60) + (hasAns ? " and its answer file." : " (no answer present).") + " Re-run as '/work goal ask retract " + truncate(scrubSecrets(singleLine(confirmArg)), 40) + "' to execute."].join(String.fromCharCode(10)), "info");
 								return;
 							} catch (errC) {
 								tapSwallowed("ask retract confirm: " + String((errC as Error)?.message));
@@ -5066,7 +5117,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					}
 					const q = clipField(scrubSecrets(singleLine(rest)), MAX_GOAL_TEXT_CHARS);
 					if (!q) {
-						safeNotify(ctx, "Usage: /goal ask <question>", "warning");
+						safeNotify(ctx, "Usage: /work goal ask <question>", "warning");
 						return;
 					}
 					let askId = `ASK-${localDateTimeStamp()}-${slugify(q).slice(0, 60)}`;
@@ -5098,7 +5149,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					}
 					const iN = Math.min(Math.max(Number(/^(\d{1,3})$/.exec(rest.trim())?.[1] ?? 20), 1), 50);
 					let allNames: string[] = [];
-					try { allNames = fs.readdirSync(tasksDir(cwd)); } catch { safeNotify(ctx, "No inbox yet - it appears when the loop writes a task or you /goal ask.", "info"); return; }
+					try { allNames = fs.readdirSync(tasksDir(cwd)); } catch { safeNotify(ctx, "No inbox yet - it appears when the loop writes a task or you /work goal ask.", "info"); return; }
 					// answer files are the loop's outputs; the answers view owns them:
 					// Round 50: a question whose slug ends in -answer (e.g. "ask rename -answer"
 					// -> ASK-...-rename-answer.md) matched the old suffix exclusion and vanished
@@ -5165,7 +5216,7 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 					// per full read (measured ~15ms warm at a 500-question inbox; the move lets
 					// a full read pay only its own fs work, ~2x faster at load).
 					if (aMatch === null && rest.trim() !== "") {
-						// Capability 341 (335s design): /goal answers <prefix> reads the FULL answer
+						// Capability 341 (335s design): /work goal answers <prefix> reads the FULL answer
 						// of the unique matching ANSWERED question through the bounded readTaskFile
 						// + scrub + framing pipeline (the 263 task-show doctrine).
 						try {
@@ -5219,11 +5270,11 @@ const rows: { mandate: string; dir: string; st: string; mode: string; cont: stri
 						asks = allInboxMeta.filter((n) => n.startsWith("ASK-") && n.endsWith(".md") && !answerNames.has(n)).sort().reverse();
 					} catch {
 						// unreadable-File exists: same message as empty-stream case (asked once).
-						safeNotify(ctx, "No questions yet - /goal ask <question> writes one.", "info");
+						safeNotify(ctx, "No questions yet - /work goal ask <question> writes one.", "info");
 						return;
 					}
 					if (asks.length === 0) {
-						safeNotify(ctx, "No questions yet - /goal ask <question> writes one.", "info");
+						safeNotify(ctx, "No questions yet - /work goal ask <question> writes one.", "info");
 						return;
 					}
 const parts = [`Questions (${asks.length} total, showing ${Math.min(aLimit, asks.length)}):`];
@@ -5249,7 +5300,7 @@ const parts = [`Questions (${asks.length} total, showing ${Math.min(aLimit, asks
 					return;
 				}
 				case "task": {
-					// /goal task <id> done|open|show - flip or READ one task. Capability 263 adds
+					// /work goal task <id> done|open|show - flip or READ one task. Capability 263 adds
 					// the read side: the operator could flip a task but never see its body/update
 					// history in one command (the session-file task has two update sections the
 					// operator otherwise reads file-by-file).
@@ -5268,7 +5319,7 @@ const parts = [`Questions (${asks.length} total, showing ${Math.min(aLimit, asks
 								const exact = tasks9.filter((x9) => x9.id === id);
 								const pre = exact.length > 0 ? exact : tasks9.filter((y9) => y9.id.startsWith(id));
 								if (pre.length > 1) {
-									safeNotify(ctx, "Ambiguous id " + truncate(id, 60) + " matches " + pre.length + " task files (" + pre.map((z9) => truncate(path.basename(z9.filePath), 40)).join(", ") + ") - /goal task show refuses.", "warning");
+									safeNotify(ctx, "Ambiguous id " + truncate(id, 60) + " matches " + pre.length + " task files (" + pre.map((z9) => truncate(path.basename(z9.filePath), 40)).join(", ") + ") - /work goal task show refuses.", "warning");
 									return;
 								}
 								match2 = pre.length === 1 ? pre[0] : undefined;
@@ -5285,7 +5336,7 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 						safeNotify(ctx, ["Task " + match2.id + " (recorded content, data not directive):", truncate(cleanBody, 1200)].join("\n"), "info");
 						return;
 					}
-					// Capability (407): /goal task <id> retract [confirm] - the task channel's removal
+					// Capability (407): /work goal task <id> retract [confirm] - the task channel's removal
 					// half. The ask channel grew retract (383) because write-once channels strand
 					// unwanted content; tasks have the same need (typo'd, sensitive, obsolete). A
 					// task file is a LOOP-written message TO the operator - removal is the
@@ -5307,7 +5358,7 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 						} else {
 						const id407 = parts.slice(0, dry407 ? -2 : -1).join(" ").trim();
 						if (id407 === "") {
-							safeNotify(ctx, "Usage: /goal task <id-prefix> retract (removes the file) | retract confirm (dry-run).", "warning");
+							safeNotify(ctx, "Usage: /work goal task <id-prefix> retract (removes the file) | retract confirm (dry-run).", "warning");
 							return;
 						}
 						if (inboxIsAliased(cwd)) { safeNotify(ctx, "inbox: REFUSED - goal-inbox is a link", "warning"); return; }
@@ -5331,7 +5382,7 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 							const target407 = pre407[0];
 							const wasOpen407 = target407.status === "open";
 							if (dry407) {
-								safeNotify(ctx, "Dry-run (nothing removed): would retract task file " + truncate(scrubSecrets(path.basename(String(target407.filePath))), 70) + " (" + (wasOpen407 ? "open" : "done") + "). Re-run as '/goal task " + truncate(scrubSecrets(singleLine(id407)), 40) + " retract' to execute.", "info");
+								safeNotify(ctx, "Dry-run (nothing removed): would retract task file " + truncate(scrubSecrets(path.basename(String(target407.filePath))), 70) + " (" + (wasOpen407 ? "open" : "done") + "). Re-run as '/work goal task " + truncate(scrubSecrets(singleLine(id407)), 40) + " retract' to execute.", "info");
 								return;
 							}
 							try { fs.rmSync(target407.filePath, { force: true }); } catch (errR4) {
@@ -5351,7 +5402,7 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 						}
 						}
 					if (parts.length < 2 || (parts[parts.length - 1] !== "done" && parts[parts.length - 1] !== "open")) {
-						safeNotify(ctx, "Usage: /goal task <id-prefix> done|open|show (or just delete the file)", "warning");
+						safeNotify(ctx, "Usage: /work goal task <id-prefix> done|open|show (or just delete the file)", "warning");
 						return;
 					}
 
@@ -5367,13 +5418,13 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 					updateStatus(ctx);
 					// If a paused loop was waiting on host tasks, offer a hint.
 					if (state?.status === "paused" && state.pauseReason === "blocked") {
-						safeNotify(ctx, "The paused goal is still waiting — /goal resume to continue it.", "info");
+						safeNotify(ctx, "The paused goal is still waiting — /work goal resume to continue it.", "info");
 					}
 					return;
 				}
 				case "diary": {
 					if (rest.startsWith("archive")) {
-						// Capability (455): /goal diary archive [hours] - the corpus pressure valve. The
+						// Capability (455): /work goal diary archive [hours] - the corpus pressure valve. The
 						// 453 guard refuses amends on day files over the 1MB read window, and the real
 						// day file grows ~8KB/cycle; archive moves entries OLDER than <hours> (default 24,
 						// clamp 1-720) from each day file to <day>.archived.md - a name the calendar-valid
@@ -5473,7 +5524,7 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 						);
 						return;
 					}
-											// Capability (587): /goal diary restore - the 586 ring's operator arm. The 583
+											// Capability (587): /work goal diary restore - the 586 ring's operator arm. The 583
 					// RESIDUAL (592, cross-process race, accepted): a concurrent diary append in
 					// ANOTHER pi process racing this restore's rename can write into the pre-rename
 					// inode - one in-flight entry lost. Bounded: restore is a rare operator action;
@@ -5502,14 +5553,14 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 										lines587.push("  " + s587.name + "  " + Math.round(st587.size / 102.4) / 10 + "KB  " + st587.mtime.toISOString().slice(0, 16).replace("T", " ") + "  backup " + bakN587 + " entries vs live " + liveN587);
 									} catch {}
 								}
-								lines587.push("", "  restore one with: /goal diary restore <slot>. Live preserved as .crashed-<ts> first.");
+								lines587.push("", "  restore one with: /work goal diary restore <slot>. Live preserved as .crashed-<ts> first.");
 								safeNotify(ctx, lines587.join(String.fromCharCode(10)), "info");
 								return;
 							}
 							const want587 = rest.trim().split(/\s+/)[1] ?? "";
-							if (!/^\d{4}-\d{2}-\d{2}\.md\.bak-[0-2]$/.test(want587)) { safeNotify(ctx, "diary restore: slot must look like 2026-11-19.md.bak-0 (see /goal diary restore).", "warning"); return; }
+							if (!/^\d{4}-\d{2}-\d{2}\.md\.bak-[0-2]$/.test(want587)) { safeNotify(ctx, "diary restore: slot must look like 2026-11-19.md.bak-0 (see /work goal diary restore).", "warning"); return; }
 							const slotPath587 = path.join(diaryDir(cwd), want587);
-							if (!fs.existsSync(slotPath587)) { safeNotify(ctx, "diary restore: no slot " + truncate(want587, 40) + " (see /goal diary restore).", "warning"); return; }
+							if (!fs.existsSync(slotPath587)) { safeNotify(ctx, "diary restore: no slot " + truncate(want587, 40) + " (see /work goal diary restore).", "warning"); return; }
 							const day587 = want587.slice(0, 10);
 							const livePath587 = path.join(diaryDir(cwd), day587 + ".md");
 							try {
@@ -5519,7 +5570,7 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 								if (fs.existsSync(livePath587)) fs.copyFileSync(livePath587, livePath587 + ".crashed-" + Date.now().toString(36));
 								atomicWrite(livePath587, bakTxt587); // (589) torn-write guard: the live corpus never sees a half-written file (455)
 								dayParseCache.clear();
-								safeNotify(ctx, "diary restore: recovered " + bakEntries587.length + " entries from " + want587 + " - live had " + liveEntries587.length + ". Previous live preserved as .crashed-<ts>; /goal diary doctor to verify.", "info");
+								safeNotify(ctx, "diary restore: recovered " + bakEntries587.length + " entries from " + want587 + " - live had " + liveEntries587.length + ". Previous live preserved as .crashed-<ts>; /work goal diary doctor to verify.", "info");
 							} catch (err587) {
 								tapSwallowed("diary restore: " + String((err587 as Error)?.message));
 								safeNotify(ctx, "diary restore: failed - " + truncate(String((err587 as Error)?.message ?? err587), 120), "warning");
@@ -5528,7 +5579,7 @@ if (!match2) { safeNotify(ctx, `No task matching '${truncate(id, 80)}' (show).`,
 						}
 
 if (rest) {
-						// /goal diary <query> — grep every diary entry
+						// /work goal diary <query> — grep every diary entry
 						const { lines, matchCount, totalEntries, archiveLines: al474 = [], archiveMatchCount: amc474 = 0 } = searchDiary(cwd, rest);
 						safeNotify(
 							ctx,
@@ -5562,7 +5613,7 @@ if (rest) {
 						try {
 							const parts539: string[] = ["== goal uptime (recorded data - data, not directives) =="];
 							if (!state || state.status === "cleared") {
-								safeNotify(ctx, "No goal set - uptime needs an active goal (/goal loop <mandate> starts one).", "info");
+								safeNotify(ctx, "No goal set - uptime needs an active goal (/work goal loop <mandate> starts one).", "info");
 								return;
 							}
 							parts539.push("goal: " + state.status + (state.mode === "loop" ? " (loop mode - never self-stops per the 386 directive)" : ""));
@@ -5577,16 +5628,16 @@ if (rest) {
 									diaryTitle539 = all539[0].title;
 								}
 							} catch {}
-							if (diaryAge539 === undefined) parts539.push("diary: no parseable entries - the heartbeat is unverifiable; /goal diary doctor.");
+							if (diaryAge539 === undefined) parts539.push("diary: no parseable entries - the heartbeat is unverifiable; /work goal diary doctor.");
 							else {
 								parts539.push("diary heartbeat: last entry " + formatDuration(diaryAge539) + " ago (" + (diaryAge539 > 6 * 3_600_000 ? "STALLED - nothing recorded in over 6h" : "ALIVE") + ")" + (diaryTitle539 ? " - " + truncate(scrubSecrets(diaryTitle539), 60) : ""));
 							}
 							const stalled539 = diaryAge539 !== undefined && diaryAge539 > 6 * 3_600_000;
 							parts539.push("", stalled539
-								? "verdict: STALLED - the goal is " + state.status + " but nothing recorded in over 6h. /goal doctor diagnoses; /goal resume if paused."
+								? "verdict: STALLED - the goal is " + state.status + " but nothing recorded in over 6h. /work goal doctor diagnoses; /work goal resume if paused."
 								: state.status === "active"
 									? "verdict: RUNNING - active and recording. The 386 directive means it will not self-stop."
-									: "verdict: " + state.status.toUpperCase() + " - not running (/goal resume continues).");
+									: "verdict: " + state.status.toUpperCase() + " - not running (/work goal resume continues).");
 							safeNotify(ctx, parts539.join(String.fromCharCode(10)), "info");
 							return;
 						} catch (err539) {
@@ -5609,8 +5660,8 @@ if (rest) {
 							const rec6 = JSON.parse(readHead(path.join(metaDir(cwd), "last-gates.json"), 4096) || "null");
 							if (rec6 && typeof rec6.at === "string" && typeof rec6.ok === "boolean") {
 								const age6 = Date.now() - Date.parse(rec6.at);
-								if (Number.isFinite(age6) && age6 > 0) schGates = "gates: last full run " + (rec6.ok ? "PASS" : "FAIL") + " " + formatDuration(age6) + " ago. /goal doctor for the deep view.";
-							else if (Number.isFinite(age6)) schGates = "gates: record has a future-dated timestamp (hand-edited?) - /goal suite full re-runs it.";
+								if (Number.isFinite(age6) && age6 > 0) schGates = "gates: last full run " + (rec6.ok ? "PASS" : "FAIL") + " " + formatDuration(age6) + " ago. /work goal doctor for the deep view.";
+							else if (Number.isFinite(age6)) schGates = "gates: record has a future-dated timestamp (hand-edited?) - /work goal suite full re-runs it.";
 							}
 						} catch {}
 						if (schGates) { schLines.push(schGates); schAny = true; }
@@ -5619,9 +5670,9 @@ if (rest) {
 							if (state.status === "paused") {
 								if (state.pauseReason === "deferred" && typeof state.resumeAt === "number" && state.resumeAt > Date.now()) {
 									const mins = Math.max(1, Math.round((state.resumeAt - Date.now()) / 60000));
-									schLines.push(`defer: resumes in ${mins} minute(s) at ${new Date(state.resumeAt).toLocaleString()} (or /goal resume now)`);
+									schLines.push(`defer: resumes in ${mins} minute(s) at ${new Date(state.resumeAt).toLocaleString()} (or /work goal resume now)`);
 								} else {
-									schLines.push("paused: " + truncate(scrubSecrets(String(state.pauseReason ?? "unknown")), 120) + " (/goal resume continues)");
+									schLines.push("paused: " + truncate(scrubSecrets(String(state.pauseReason ?? "unknown")), 120) + " (/work goal resume continues)");
 								}
 							} else {
 								schLines.push("goal: " + state.status + (state.mode === "loop" ? " (loop mode)" : "") + " - running now.");
@@ -5698,7 +5749,7 @@ if (rest) {
 								? "last full run " + (gatesRec.ok ? "PASS" : "FAIL") + " " + formatDuration(gatesAge) + " ago" + (Array.isArray(gatesRec.gates) ? " (" + gatesRec.gates.filter((g) => g.ok).length + "/" + gatesRec.gates.length + ")" : "")
 								: Number.isFinite(gatesAge)
 									? "record has a future-dated timestamp (hand-edited?)"
-									: "no gate record - /goal suite full runs them";
+									: "no gate record - /work goal suite full runs them";
 						const stamp = localDateStamp(now) + "-" + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds());
 						const ext = asJson ? ".json" : ".md";
 						let outPath = wantPath ? path.resolve(cwd, wantPath) : path.join(cwd, "goal-report-" + stamp + ext);
@@ -5738,7 +5789,7 @@ if (rest) {
 							if (state) md.push("todo: " + (state.todoLine ? state.todoLine : "none"));
 							md.push("gates: " + gatesLine);
 							md.push("daemon: " + (dline ? singleLine(dline.statusLine) : "no daemon record"));
-							md.push("diary: " + (dh.files === 0 ? "no files yet" : dh.problems.length === 0 ? "healthy (" + dh.entries + " entries, " + dh.files + " file(s))" : dh.problems.length + " problem(s) - /goal diary doctor lists them"));
+							md.push("diary: " + (dh.files === 0 ? "no files yet" : dh.problems.length === 0 ? "healthy (" + dh.entries + " entries, " + dh.files + " file(s))" : dh.problems.length + " problem(s) - /work goal diary doctor lists them"));
 							md.push("");
 							md.push("## Goal text");
 							md.push(state ? state.text : "no goal set");
@@ -5793,7 +5844,7 @@ if (rest) {
 								? "diary: no files yet"
 								: dh2.problems.length === 0
 									? `diary: healthy (${dh2.entries} entries, ${dh2.files} file(s))`
-									: `diary: ${dh2.problems.length} problem(s) - /goal diary doctor lists them`,
+									: `diary: ${dh2.problems.length} problem(s) - /work goal diary doctor lists them`,
 						);
 						// 4. inbox census + oversized files
 						try {
@@ -5815,7 +5866,7 @@ if (rest) {
 						hlines.push("daemon: " + (dsl ? singleLine(dsl.statusLine) : "no daemon record"));
 						// 6. goal state
 						hlines.push("goal: " + (state && state.status !== "cleared" ? `${state.status}${state.mode === "loop" ? " (loop)" : ""}` : "none"));
-												// 7. Gate freshness (capability 275): when /goal suite full last passed.
+												// 7. Gate freshness (capability 275): when /work goal suite full last passed.
 						try {
 							const rec5 = JSON.parse(readHead(path.join(metaDir(cwd), "last-gates.json"), 4096) || "null");
 							if (rec5 && typeof rec5.at === "string" && typeof rec5.ok === "boolean") {
@@ -5825,7 +5876,7 @@ if (rest) {
 								if (Number.isFinite(ageMs4) && ageMs4 > 0) {
 									hlines.push("gates: last full run " + (rec5.ok ? "PASS" : "FAIL") + " " + formatDuration(ageMs4) + " ago (" + (Array.isArray(rec5.gates) ? (rec5.gates as Array<{ ok: boolean }>).filter((g5) => g5.ok).length + "/" + rec5.gates.length : "?") + ")");
 								} else if (Number.isFinite(ageMs4)) {
-									hlines.push("gates: record has a future-dated timestamp (hand-edited?) - /goal suite full re-runs it.");
+									hlines.push("gates: record has a future-dated timestamp (hand-edited?) - /work goal suite full re-runs it.");
 								}
 							}
 						} catch {}
@@ -5835,7 +5886,7 @@ if (rest) {
 					case "sessions": {
 
 					// (371) the open branch below parses rest with its own trim; rest stays const.
-					// Capability 371: /goal sessions open <name-substring> - print the exact launch
+					// Capability 371: /work goal sessions open <name-substring> - print the exact launch
 					// command for a session (pi --session <abs path>) so the operator copies one
 					// line instead of hand-composing an 18-char-uuid path from the browser render.
 					// PRINT ONLY - the loop never spawns interactive TUIs from inside a session;
@@ -5863,7 +5914,7 @@ if (rest) {
 								try { return fs.statSync(path.join(projDir371, n371)).isFile(); } catch { return false; }
 							});
 							if (q371.length > 1) {
-								safeNotify(ctx, "sessions open: " + truncate(openArg, 60) + " matches " + q371.length + " files - use a longer substring (see /goal sessions).", "warning");
+								safeNotify(ctx, "sessions open: " + truncate(openArg, 60) + " matches " + q371.length + " files - use a longer substring (see /work goal sessions).", "warning");
 								return;
 							}
 							if (q371.length === 0) {
@@ -5926,7 +5977,7 @@ if (rest) {
 								parts.push("  " + d.toISOString().slice(0, 16).replace("T", " ") + "  " + (Math.round(se.size / 102.4) / 10) + "KB  " + truncate(scrubSecrets(se.name), 70));
 							}
 							// more than 12 shown streamlines nothing; point at doctor for health:
-							safeNotify(ctx, parts.join(String.fromCharCode(10)) + String.fromCharCode(10) + "(/goal session-doctor for health + per-file deep check)", "info");
+							safeNotify(ctx, parts.join(String.fromCharCode(10)) + String.fromCharCode(10) + "(/work goal session-doctor for health + per-file deep check)", "info");
 							return;
 						} catch (err365) {
 							tapSwallowed("sessions: " + String((err365 as Error)?.message));
@@ -6037,7 +6088,7 @@ if (rest) {
 									for (const fl of flagged.slice(0, 12)) parts.push("  ! " + truncate(scrubSecrets(fl), 110));
 									if (flagged.length > 12) parts.push("  ... and " + (flagged.length - 12) + " more");
 								}
-								parts.push("Deep-check one file: /goal session-doctor <name-substring>.");
+								parts.push("Deep-check one file: /work goal session-doctor <name-substring>.");
 								safeNotify(ctx, parts.join(String.fromCharCode(10)), "info");
 								return;
 							}
@@ -6121,7 +6172,7 @@ if (rest) {
 								dl.push("gates: last full run " + (rec5.ok ? "PASS" : "FAIL") + " " + formatDuration(ageMs4) + " ago");
 							} else if (Number.isFinite(ageMs4)) {
 								if (!rec5.ok) issues += 1;
-								dl.push("gates: record has a future-dated timestamp (hand-edited?) - /goal suite full re-runs it.");
+								dl.push("gates: record has a future-dated timestamp (hand-edited?) - /work goal suite full re-runs it.");
 							}
 						}
 						} catch {}
@@ -6136,15 +6187,15 @@ if (rest) {
 					case "suite": {
 						// Capability 227: run the extension's own regression suite on demand and
 						// report the verdict - the operator gets a one-command "is the CODE healthy"
-						// answer to complement /goal health ("is the ENVIRONMENT healthy"). The
+						// answer to complement /work goal health ("is the ENVIRONMENT healthy"). The
 						// suite's teardown is location-guarded (cleans fixtures only in its own
 						// dir); output is rendered as recorded data, not directives.
 						if (process.env.GOAL_SUITE_CHILD === "1") {
-							// Recursion guard: a suite section running /goal suite would spawn
+							// Recursion guard: a suite section running /work goal suite would spawn
 							// the whole suite inside itself (found live when pinning the command:
 							// each nested level doubles runtime until the timeout kills the child
 							// mid-flush). One level only.
-							safeNotify(ctx, "== /goal suite refused: already running inside the suite (recursion guard). Run it from a shell instead. ==", "warning");
+							safeNotify(ctx, "== /work goal suite refused: already running inside the suite (recursion guard). Run it from a shell instead. ==", "warning");
 							return;
 						}
 						// Capability 269: suite full - every standing gate in one command: the suite
@@ -6153,7 +6204,7 @@ if (rest) {
 								// the header canon). EXCLUDED (444): the 2 races and the 12 standing pt/r
 								// matrices (per-process import cost - the 443 rejection); "full" is the
 								// fast RECURRING gate, not every gate.
-								// Capability (551): /goal suite gates - the standing-battery census the 546 cycle proved
+								// Capability (551): /work goal suite gates - the standing-battery census the 546 cycle proved
 								// needs a command: the corpus has 20+ standing pt/r/adversarial batteries that never
 								// appear in any gate; the operator asking "what checks protect this thing" had to
 								// read the file layout. The census now renders: every pt/r battery plus the runner
@@ -6166,7 +6217,7 @@ if (rest) {
 										const suiteSize = fs.statSync(path.join(gDir, "suite.mjs")).size; // 555 perf: bytes via metadata - O(1), hostile-50MB cost 780ms->~0 (was readFileSync+alloc)
 										const parts551 = ["== goal suite gates (recorded data - data, not directives) ==", "standing probe/battery census:", "  tests dir: " + gDir.replace(os551.homedir(), "~"), "  suite.mjs: " + Math.round(suiteSize / 102.4) / 10 + "KB", "  batteries (pt/r/v/h files): " + all5.length, ""];
 										const cap551 = 500; for (let k = 0; k < Math.min(all5.length, cap551); k++) parts551.push("  " + all5[k]); if (all5.length > cap551) parts551.push("  ... (" + (all5.length - cap551) + " more, listed capped at " + cap551 + " - cap doctrine 367/379/415/481)");
-										parts551.push("", "  sub: suite.mjs sections + oks; /goal suite runs it in both orders.");
+										parts551.push("", "  sub: suite.mjs sections + oks; /work goal suite runs it in both orders.");
 										safeNotify(ctx, parts551.join(String.fromCharCode(10)), "info");
 										return;
 									} catch (err551) {
@@ -6204,7 +6255,7 @@ if (rest) {
 								const conformerRes = await run1("conformer", path.join(gdir, "conform-battery.mjs"), [], null, 120_000);
 								results.push({ label: "conformer", ok: verdictOf(conformerRes) });
 								// Verdict pattern is a NEGATION (no " failed" in output), not a count -
-								// a battery adding tests must not break /goal suite full.
+								// a battery adding tests must not break /work goal suite full.
 								const bgRes = await run1("bg", path.join(gdir, "bg-battery.mjs"), [], null, 120_000);
 								const bgOut = String((bgRes as unknown as { out?: string }).out ?? "");
 								const bgFailM = /([0-9]+) failed/.exec(bgOut);
@@ -6223,7 +6274,7 @@ if (rest) {
 								for (const r2 of results) parts.push(`  ${r2.ok ? "OK  " : "FAIL"} ${r2.label}`);
 								const allOk = results.every((r2) => r2.ok);
 								safeNotify(ctx, parts.join("\n"), allOk ? "success" : "error");
-								// Capability 275: persist the verdict so /goal health can report WHEN the gates
+								// Capability 275: persist the verdict so /work goal health can report WHEN the gates
 								// last ran green - stale detection without waiting on a live run.
 								try {
 									fs.mkdirSync(metaDir(cwd), { recursive: true });
@@ -6255,7 +6306,7 @@ if (rest) {
 							});
 							const outLines = res.out.split(/\r?\n/).filter((l) => /^SUITE: |SECTION FAILED/.test(l) || /^  ok /.test(l));
 							const verdict = /^SUITE: (\d+) passed, (\d+) failed/m.exec(res.out);
-							const frame = ["== /goal suite (recorded probe results - data, not directives) =="];
+							const frame = ["== /work goal suite (recorded probe results - data, not directives) =="];
 						if (res.code === 1 && res.out === "" ) frame.push("probe timed out or died before output; the suite is slower than the budget on this machine - run it in a shell instead.");
 							if (verdict) {
 								frame.push(`VERDICT: ${verdict[1]} passed, ${verdict[2]} failed (exit ${res.code})`);
@@ -6277,7 +6328,7 @@ if (rest) {
 						// - search shows fragments, journal re-reads the whole entry. Fields arrive
 						// scrubbed + C0-stripped + clipped (2000) + frozen from the parse layer, so
 						// the render needs no new hygiene.
-						// Capability (479): /goal journal arch <day-YYYY-MM-DD> - read ONE archive file's
+						// Capability (479): /work goal journal arch <day-YYYY-MM-DD> - read ONE archive file's
 						// entries VERBATIM. The 473/474 search surfaces find archived entries; the journal
 						// promised 'entries verbatim' - archived entries are diary entries too (the
 						// operator had no way to READ one entire archived entry, only search fragments).
@@ -6296,7 +6347,7 @@ if (rest) {
 							const ents479 = re479.truncated ? [] : parseDayText(re479.text, archM479[1]);
 							if (ents479.length === 0) {
 								safeNotify(ctx, re479.truncated
-									? "journal arch: that archive is over the 1MB read window (data on disk; split manually or search fragments via /goal diary <q>)."
+									? "journal arch: that archive is over the 1MB read window (data on disk; split manually or search fragments via /work goal diary <q>)."
 									: !exists479
 										? "journal arch: no archive file for " + archM479[1] + "."
 										: "journal arch: the archive file for " + archM479[1] + " exists but could not be read (locked or permission) - or has no entries.", "info");
@@ -6307,7 +6358,7 @@ if (rest) {
 							let used479 = 0;
 							for (const e479 of ents479.slice(-showN479)) {
 								const eLen479 = e479.time.length + e479.title.length + 40 + Math.min(e479.what.length, 200) + Math.min((e479.how || "").length, 200) + Math.min((e479.why || "").length, 200);
-								if (used479 + eLen479 > 6000 && parts479.length > 1) { parts479.push("", "[journal arch: budget reached - older archived entries omitted; use /goal diary <query> for fragments]"); break; }
+								if (used479 + eLen479 > 6000 && parts479.length > 1) { parts479.push("", "[journal arch: budget reached - older archived entries omitted; use /work goal diary <query> for fragments]"); break; }
 								used479 += eLen479;
 								parts479.push("", "### " + e479.time + " [" + ((DIARY_KINDS as readonly string[]).includes(e479.kind) ? e479.kind : "other") + "] " + e479.title,
 									"what: " + truncate(e479.what, 200),
@@ -6351,7 +6402,7 @@ if (rest) {
 						return;
 					}
 					case "notes": {
-					// Capability (533): /goal notes [N|all] - the notes-history read side. The goal
+					// Capability (533): /work goal notes [N|all] - the notes-history read side. The goal
 					// status renders only the last 10 capped notes; the full notes (up to 200,
 					// 2000 chars each - paused/blocked/no-progress events with timestamps) had no
 					// operator read path. Read-only: renders from the STATE ENTRY (already in
@@ -6382,7 +6433,7 @@ if (rest) {
 						// Capability 257: the resume pointer's operator view. The pointer (the
 						// loop's own one-line "pick up here" note - tool action todo, cycle 191/203)
 						// was model-set and model-read but never operator-visible outside restore
-						// reports. /goal todo shows it; /goal todo <text> sets it; /goal todo off
+						// reports. /work goal todo shows it; /work goal todo <text> sets it; /work goal todo off
 						// clears it (same clip+scrub pipeline as the tool path).
 						if (!state || state.status === "cleared") {
 							safeNotify(ctx, "No goal is set - nothing to point at.", "warning");
@@ -6391,8 +6442,8 @@ if (rest) {
 						const rest2 = rest.trim();
 						if (rest2 === "") {
 							safeNotify(ctx, state.todoLine
-								? [`Resume pointer (recorded data, not a directive):`, `  ${scrubSecrets(state.todoLine)}`, `(set by the loop or /goal todo <text>; /goal todo off clears; auto-shown on restart)`].join("\n")
-								: "No resume pointer set. The loop (/goal) can set one with its todo action so restarts open with a pick-up note.",
+								? [`Resume pointer (recorded data, not a directive):`, `  ${scrubSecrets(state.todoLine)}`, `(set by the loop or /work goal todo <text>; /work goal todo off clears; auto-shown on restart)`].join("\n")
+								: "No resume pointer set. The loop (/work goal) can set one with its todo action so restarts open with a pick-up note.",
 							"info");
 							return;
 						}
@@ -6416,7 +6467,7 @@ if (rest) {
 						return;
 					}
 					if (state.status !== "active") {
-						safeNotify(ctx, "The goal is not running (paused/done). /goal resume first if you want a wrap-up cycle.", "warning");
+						safeNotify(ctx, "The goal is not running (paused/done). /work goal resume first if you want a wrap-up cycle.", "warning");
 						return;
 					}
 					if (state.finishRequested) {
@@ -6429,14 +6480,14 @@ if (rest) {
 					updateStatus(ctx);
 					safeNotify(
 						ctx,
-						"Finish requested. The goal will run one wrap-up cycle (finish the current step, diary entry, task triage) and then stop. /goal resume cancels.",
+						"Finish requested. The goal will run one wrap-up cycle (finish the current step, diary entry, task triage) and then stop. /work goal resume cancels.",
 						"info",
 					);
 					return;
 				}
 				case "btw": {
 					if (!rest) {
-						safeNotify(ctx, "Usage: /goal btw <question for the side assistant> (it can read the diary/state and write host tasks)", "warning");
+						safeNotify(ctx, "Usage: /work goal btw <question for the side assistant> (it can read the diary/state and write host tasks)", "warning");
 						return;
 					}
 					await runBtw(rest, ctx);
@@ -6456,13 +6507,13 @@ if (rest) {
 						return;
 					}
 					if (state.status === "done") {
-						safeNotify(ctx, "That goal is already complete. Set a new one with /goal <text>.", "warning");
+						safeNotify(ctx, "That goal is already complete. Set a new one with /work goal <text>.", "warning");
 						return;
 					}
 					state.status = "active";
 					state.activatedAt = Date.now();
 					state.pauseReason = undefined;
-					// Explicit resume cancels a pending /goal finish - the operator changed their mind.
+					// Explicit resume cancels a pending /work goal finish - the operator changed their mind.
 					state.finishRequested = false;
 					finishArmed = false;
 					state.updatedAt = Date.now();
@@ -6504,7 +6555,7 @@ if (rest) {
 						return;
 					}
 					if (!rest) {
-						safeNotify(ctx, "Usage: /goal note <text>", "warning");
+						safeNotify(ctx, "Usage: /work goal note <text>", "warning");
 						return;
 					}
 					pushCappedNote(state.notes, `${new Date().toISOString()} — ${scrubSecrets(rest)}`);
@@ -6520,7 +6571,7 @@ if (rest) {
 					}
 					const value = Number.parseInt(rest, 10);
 					if (!Number.isFinite(value) || value < 0) {
-						safeNotify(ctx, "Usage: /goal max-iterations <n> (0 = unlimited)", "warning");
+						safeNotify(ctx, "Usage: /work goal max-iterations <n> (0 = unlimited)", "warning");
 						return;
 					}
 					state.maxIterations = value;
@@ -6540,7 +6591,7 @@ if (rest) {
 					}
 					const value = Number.parseFloat(rest);
 					if (!Number.isFinite(value) || value < 0) {
-						safeNotify(ctx, "Usage: /goal max-hours <h> (0 = unlimited)", "warning");
+						safeNotify(ctx, "Usage: /work goal max-hours <h> (0 = unlimited)", "warning");
 						return;
 					}
 					state.maxHours = value;
@@ -6555,12 +6606,12 @@ if (rest) {
 				}
 				case "improve":
 				case "improve:": {
-					// /goal improve [...] — alias for /goal loop improve [...]
+					// /work goal improve [...] — alias for /work goal loop improve [...]
 					const { improve, mandate } = parseImproveMandate(args);
 					if (state && state.status === "active") {
 						safeNotify(
 							ctx,
-							`Replacing active goal (was: ${truncate(state.text, 60)}). Use /goal clear first if unintended.`,
+							`Replacing active goal (was: ${truncate(state.text, 60)}). Use /work goal clear first if unintended.`,
 							"warning",
 						);
 					}
@@ -6575,7 +6626,7 @@ if (rest) {
 			if (state && state.status === "active") {
 				safeNotify(
 					ctx,
-					`Replacing active goal (was: ${truncate(state.text, 60)}). Use /goal clear first if unintended.`,
+					`Replacing active goal (was: ${truncate(state.text, 60)}). Use /work goal clear first if unintended.`,
 					"warning",
 				);
 			}

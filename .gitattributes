@@ -1,4 +1,3 @@
-extensions/goal.ts -text
 *.ts -text
 *.mjs text
 *.cjs text

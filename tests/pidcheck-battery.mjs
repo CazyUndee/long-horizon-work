@@ -19,7 +19,7 @@ import {
   reapAndVerify, firstWorking,
 } from "./pidcheck-core.mjs";
 
-const DIR = "C:/Users/roone.DESKTOP-QK3UG2M/.pi/agent/extensions/goal-tests";
+const DIR = import.meta.dirname.replaceAll("\\", "/");
 const P = (pid, ppid, cmd, name) => ({ pid, ppid, cmd, name });
 
 let run = 0, bad = 0;
@@ -32,7 +32,7 @@ const check = (label, cond) => {
 check("basename fake.js is a fixture wherever it lives",
   isFixture("fake.js", "node /tmp/x/fake.js", DIR));
 check("absolute harness path (win separators) is a fixture",
-  isFixture("node.exe", "node C:\\Users\\roone.DESKTOP-QK3UG2M\\.pi\\agent\\extensions\\goal-tests\\leak-probe.js", DIR));
+  isFixture("node.exe", "node " + DIR + "/leak-probe.js", DIR));
 check("absolute harness path (posix separators) is a fixture",
   isFixture("node", "node " + DIR + "/leak-probe.js", DIR));
 check("RELATIVE path is NOT a fixture (cwd of another process is unknowable)",
@@ -417,11 +417,11 @@ classify([{ pid: 2, ppid: 0, cmd: "node C:/y/RO-O~1/app.js", name: "app.js" }],
 check("canonical IS consulted when the candidate is a short name", c3.calls.length === 1);
 
 // The pattern must accept real 8.3 names, which keep the extension inside the segment
-// ("ROONE~1.DES") - a version that only allowed [0-9a-z]+ after the tilde matched nothing
+// ("USER~1.DOM") - a version that only allowed [0-9a-z]+ after the tilde matched nothing
 // it was meant to match and silently disabled the whole alias path.
 // The REAL pattern, imported from the core - a copy would drift and then guard nothing.
 const shortRe = (s) => looksLikeShortName(s);
-check("short-name pattern matches a segment with an extension", shortRe("C:/Users/roone~1.des/appdata/x"));
+check("short-name pattern matches a segment with an extension", shortRe("C:/Users/demo~1.des/appdata/x"));
 check("short-name pattern matches a bare ~N directory", shortRe("C:/a/RO-O~1/b.js"));
 check("short-name pattern matches a directory passed on its own", shortRe("C:/a/PC-ALI~1"));
 check("short-name pattern ignores an ordinary path", !shortRe("d:/work/app/server.js"));

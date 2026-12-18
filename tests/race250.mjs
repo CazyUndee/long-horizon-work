@@ -1,11 +1,16 @@
 // Cycle 250 reliability battery: concurrent inbox mutation vs answers reader.
 // 2 writer processes create/answer/delete ASK files in a loop while this reader runs
-// /goal answers 60 times; the reader must never throw and never render a secret planted
+// /work goal answers 60 times; the reader must never throw and never render a secret planted
 // by a writer (scrub must hold under mutation).
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+const GOAL_EXT = [
+	path.join(import.meta.dirname, "..", "extensions", "work", "modules", "goal.ts"),
+	path.join(import.meta.dirname, "..", "work", "modules", "goal.ts"),
+	path.join(os.homedir(), ".pi/agent/extensions/work/modules/goal.ts"),
+].find((p) => fs.existsSync(p));
 
 const CWD = fs.mkdtempSync(path.join(os.tmpdir(), "race250-"));
 const CHILD = `
@@ -23,7 +28,7 @@ const jiti = createJiti(import.meta.url, { fsCache: true, alias: {
 const NLC = String.fromCharCode(10);
 const CWD = process.argv[2];
 process.chdir(CWD);
-const mod = await jiti.import(os.homedir() + "/.pi/agent/extensions/goal.ts");
+const mod = await jiti.import(${JSON.stringify(GOAL_EXT)});
 let cmd = null;
 const fakeCtx = { hasUI: false, mode: "tui", isIdle: () => true, cwd: CWD,
   ui: { notify: () => {}, setStatus: () => {}, theme: { fg:(c,t)=>String(t), bg:(c,t)=>String(t), bold:(t)=>String(t) } },
@@ -57,7 +62,7 @@ const writers = await Promise.all([0, 1].map((id) => new Promise((res) => {
   c.on("exit", (code) => res(code));
 })));
 
-// Reader (this process): load the ext and hammer /goal answers.
+// Reader (this process): load the ext and hammer /work goal answers.
 const { createRequire } = await import("node:module");
 const _require = createRequire(process.env.HOME + "/.pi/agent/install/releases/1.3.0/package.json");
 const { createJiti } = _require("jiti");
@@ -69,7 +74,7 @@ const jiti = createJiti(import.meta.url, { fsCache: true, alias: {
   typebox: NM + "/typebox/build/index.mjs",
 }});
 process.chdir(CWD);
-const mod = await jiti.import(os.homedir() + "/.pi/agent/extensions/goal.ts");
+const mod = await jiti.import(GOAL_EXT);
 let cmd = null;
 let crashed = false, secretLeak = false;
 const KEY_RE = /sk-ant-api03-R250W[01]X/;

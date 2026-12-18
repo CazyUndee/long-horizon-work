@@ -10,9 +10,12 @@ import { spawn } from "node:child_process";
 
 // Layout-safe (cycle 606): goal-tests/.. in the live install, extensions/ in the npm
 // package - the same file has to find goal.ts in both trees.
-const goalTs = fs.existsSync(path.join(import.meta.dirname, "..", "goal.ts"))
-	? path.join(import.meta.dirname, "..", "goal.ts")
-	: path.join(import.meta.dirname, "..", "extensions", "goal.ts");
+const goalTs = [
+	path.join(import.meta.dirname, "..", "goal.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "goal.ts"),
+	path.join(import.meta.dirname, "..", "extensions", "work", "modules", "goal.ts"),
+	path.join(import.meta.dirname, "..", "work", "modules", "goal.ts"),
+].find((p) => fs.existsSync(p));
 const src = fs.readFileSync(goalTs, "utf8");
 const i = src.indexOf("const DAEMON_HOLDER_SOURCE = [");
 const j = src.indexOf("].join(", i);
